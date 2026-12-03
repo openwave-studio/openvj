@@ -7,6 +7,7 @@ mod finder_drop;
 mod library;
 mod link;
 mod mapping;
+mod mapping_detect;
 mod media_browser;
 mod midi;
 mod milk_pack;
@@ -783,7 +784,14 @@ fn main() -> Result<()> {
         }
         map_on!(on_stage_picked, |a, s: i32| a.map_stage(s));
         map_on!(on_layer_picked, |a, i: i32| a.map_layer_picked(i));
-        map_on!(on_canvas_pressed, |a, x: f32, y: f32| a.map_pressed(x, y));
+        map_on!(on_canvas_pressed, |a, x: f32, y: f32, free: bool| a.map_pressed(x, y, free));
+        map_on!(on_toggle_snap, |a| a.map_toggle_snap());
+        map_on!(on_guide_opacity_changed, |a, v: f32| a.map_guide_opacity(v));
+        map_on!(on_detect_open, |a| a.map_detect_open());
+        map_on!(on_detect_close, |a| a.map_detect_close());
+        map_on!(on_detect_method_picked, |a, i: i32| a.map_detect_method(i));
+        map_on!(on_detect_setting_changed, |a, i: i32, v: f32| a.map_detect_setting(i, v));
+        map_on!(on_detect_create, |a| a.map_detect_create());
         map_on!(on_canvas_dragged, |a, x: f32, y: f32| a.map_dragged(x, y));
         map_on!(on_canvas_released, |a| a.map_released());
         map_on!(on_nudge, |a, x: f32, y: f32| a.map_nudge(x, y));
@@ -811,6 +819,22 @@ fn main() -> Result<()> {
         map_on!(on_screen_renamed, |a, t: slint::SharedString| a.map_rename_screen(&t));
         map_on!(on_display_picked, |a, i: i32| a.map_display_picked(i));
         map_on!(on_color_changed, |a, slice: bool, c: i32, v: f32| a.map_color(slice, c, v));
+        {
+            let (app, w, o) = (app.clone(), w.clone(), o.clone());
+            mw.on_guide_picked(move |i| {
+                if i == 1 {
+                    let dialog = rfd::FileDialog::new()
+                        .add_filter("Image", &["png", "jpg", "jpeg"])
+                        .set_title("Guide image: a photo of the stage from the projector");
+                    match dialog.pick_file() {
+                        Some(path) => with_app(&app, &w, &o, |a| a.map_guide_image(&path)),
+                        None => with_app(&app, &w, &o, |a| a.map_guide_picked(-1)),
+                    }
+                } else {
+                    with_app(&app, &w, &o, |a| a.map_guide_picked(i));
+                }
+            });
+        }
         {
             let (app, w, o) = (app.clone(), w.clone(), o.clone());
             mw.on_import_preset(move || {

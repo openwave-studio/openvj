@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use openvj_core::{
-    Contour, DeviceKind, Mask, OutputDevice, OutputSetup, Point, PointMode, ScreenLayer, Slice, Warp, rect_quad,
+    Contour, DeviceKind, Guide, GuideSource, Mask, OutputDevice, OutputSetup, Point, PointMode, ScreenLayer, Slice,
+    Warp, rect_quad,
 };
 
 pub struct Mapping {
@@ -15,12 +16,31 @@ pub struct Mapping {
     pub test_card: bool,
     /// Draw slice outlines on the output while the mapping window is open.
     pub outlines: bool,
+    /// Drags snap to the canvas and other layers, and shared points stay welded.
+    pub snap: bool,
     pub editor: Editor,
+    /// Detect surfaces, while its panel is open: the settings and the outlines found (screen pixels).
+    pub detect: Option<Detect>,
+}
+
+/// The Detect surfaces panel.
+#[derive(Debug, Clone, Default)]
+pub struct Detect {
+    pub settings: crate::mapping_detect::Settings,
+    pub found: Vec<Vec<Point>>,
 }
 
 impl Default for Mapping {
     fn default() -> Self {
-        Self { setup: None, monitors: Vec::new(), test_card: false, outlines: true, editor: Editor::default() }
+        Self {
+            setup: None,
+            monitors: Vec::new(),
+            test_card: false,
+            outlines: true,
+            snap: true,
+            editor: Editor::default(),
+            detect: None,
+        }
     }
 }
 
@@ -132,10 +152,81 @@ pub enum Stage {
     Output,
 }
 
+/// The most points of other layers one point can carry along (see [`Editor::press`]).
+const MAX_WELDS: usize = 8;
+
+/// Points of other layers this close to the grabbed point (in canvas pixels) are welded to it.
+const WELD_DISTANCE: f32 = 0.5;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
-    Corner(usize),
-    Move { last: Point },
+    /// Dragging point `i` of the selected layer, carrying `welds` (layer, point) along.
+    /// `snap`: how close a target pulls the point, or `None` to move freely.
+    Corner { i: usize, welds: [Option<(usize, usize)>; MAX_WELDS], snap: Option<f32> },
+    /// Moving the whole selected layer: the press point and the offset applied so far.
+    Move { start: Point, applied: Point, snap: Option<f32> },
+}
+
+/// What dragged points snap to: canvas edges and centre lines, and other layers' points and edges.
+#[derive(Debug, Default)]
+struct Targets {
+    points: Vec<Point>,
+    segments: Vec<(Point, Point)>,
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+}
+
+impl Targets {
+    /// Where a point dragged to `p` lands: on a point within `reach`, else on an edge, else on
+    /// a canvas edge or centre line per axis.
+    fn snap(&self, p: Point, reach: f32) -> Point {
+        let near = |q: &Point| dist(*q, p);
+        if let Some(q) = self.points.iter().filter(|q| near(q) <= reach).min_by(|a, b| near(a).total_cmp(&near(b))) {
+            return *q;
+        }
+        let on_edge = self
+            .segments
+            .iter()
+            .map(|&(a, b)| closest_on_segment(a, b, p))
+            .filter(|q| near(q) <= reach)
+            .min_by(|a, b| near(a).total_cmp(&near(b)));
+        if let Some(q) = on_edge {
+            return q;
+        }
+        let axis = |lines: &[f32], v: f32| {
+            lines
+                .iter()
+                .copied()
+                .filter(|l| (l - v).abs() <= reach)
+                .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+        };
+        [axis(&self.xs, p[0]).unwrap_or(p[0]), axis(&self.ys, p[1]).unwrap_or(p[1])]
+    }
+
+    /// The offset that best lines up any of `moved` with a target, per axis, within `reach`:
+    /// how a whole slice or mask snaps while it is moved.
+    fn snap_offset(&self, moved: &[Point], reach: f32) -> Point {
+        let best = |axis: usize, lines: &[f32]| {
+            let targets: Vec<f32> = lines.iter().copied().chain(self.points.iter().map(|q| q[axis])).collect();
+            moved
+                .iter()
+                .flat_map(|m| targets.iter().map(move |t| t - m[axis]))
+                .filter(|d| d.abs() <= reach)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(0.0)
+        };
+        [best(0, &self.xs), best(1, &self.ys)]
+    }
+}
+
+fn closest_on_segment(a: Point, b: Point, p: Point) -> Point {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= f32::EPSILON {
+        return a;
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0);
+    [a[0] + t * dx, a[1] + t * dy]
 }
 
 /// What the mapping window is editing.
@@ -234,8 +325,14 @@ impl Editor {
 
     /// Moves point `i` of the selected layer (numbered as [`Editor::points`] lists them) to `p`.
     fn set_point(&self, setup: &mut OutputSetup, i: usize, p: Point) -> bool {
+        self.selected.is_some_and(|layer| self.set_point_at(setup, layer, i, p))
+    }
+
+    /// Moves point `i` of layer `layer` of the screen being edited to `p`.
+    fn set_point_at(&self, setup: &mut OutputSetup, layer: usize, i: usize, p: Point) -> bool {
         let stage = self.stage;
-        match (self.layer_mut(setup), stage) {
+        let layer = setup.screens.get_mut(self.screen).and_then(|s| s.layers.get_mut(layer));
+        match (layer, stage) {
             (Some(ScreenLayer::Slice(s)), Stage::Input) => s.input.get_mut(i).map(|q| *q = p).is_some(),
             (Some(ScreenLayer::Slice(s)), Stage::Output) if i < 4 => {
                 s.warp.dst[i] = p;
@@ -302,24 +399,77 @@ impl Editor {
         }
     }
 
+    /// The size of the canvas at this stage: the composition, or the screen being edited.
+    fn canvas(&self, setup: &OutputSetup) -> [f32; 2] {
+        match self.stage {
+            Stage::Input => setup.composition_size.map(|v| v as f32),
+            Stage::Output => {
+                setup.screens.get(self.screen).map_or(setup.composition_size, |s| s.size()).map(|v| v as f32)
+            }
+        }
+    }
+
+    /// What a drag snaps to: the canvas edges and centre, and the points and edges of the
+    /// enabled layers other than the selected one. Welded points (which move along) and the edges
+    /// of their layers are left out, so they don't hold the dragged point in place.
+    fn targets(&self, setup: &OutputSetup, welds: &[Option<(usize, usize)>]) -> Targets {
+        let [w, h] = self.canvas(setup);
+        let mut t = Targets {
+            points: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [w / 2.0, h / 2.0]],
+            segments: Vec::new(),
+            xs: vec![0.0, w / 2.0, w],
+            ys: vec![0.0, h / 2.0, h],
+        };
+        let Some(screen) = setup.screens.get(self.screen) else { return t };
+        let welded = |j: usize, k: usize| welds.iter().flatten().any(|&(a, b)| (a, b) == (j, k));
+        let weld_layer = |j: usize| welds.iter().flatten().any(|&(a, _)| a == j);
+        for (j, layer) in screen.layers.iter().enumerate() {
+            if Some(j) == self.selected || !enabled(layer) {
+                continue;
+            }
+            t.points.extend(self.points(layer).into_iter().enumerate().filter(|&(k, _)| !welded(j, k)).map(|(_, q)| q));
+            if weld_layer(j) {
+                continue;
+            }
+            for outline in self.layer_outline(layer) {
+                let n = outline.len();
+                t.segments.extend((0..n).map(|i| (outline[i], outline[(i + 1) % n])));
+            }
+        }
+        t
+    }
+
     /// A press on the canvas at `p` (canvas pixels): grabs a point of the selected layer, or picks
     /// and grabs the topmost layer under the pointer. `reach` is how close counts as on a point.
-    /// Returns whether anything changed.
-    pub fn press(&mut self, setup: &mut OutputSetup, p: Point, reach: f32) -> bool {
+    /// With `snap`, the drag that follows snaps to the canvas and to other layers (within `reach`),
+    /// and a grabbed point carries along the points of other layers that sit on it (welded), as
+    /// shared corners do. Returns whether anything changed.
+    pub fn press(&mut self, setup: &mut OutputSetup, p: Point, reach: f32, snap: bool) -> bool {
         self.drag = None;
+        let snap_reach = snap.then_some(reach);
         let points = self.selected_points(setup);
         // Corners come first in the list, so they win a tie with a grid point under them.
         let nearest = (0..points.len()).min_by(|&a, &b| dist(points[a], p).total_cmp(&dist(points[b], p)));
         if let Some(i) = nearest.filter(|&i| dist(points[i], p) <= reach) {
+            let mut welds = [None; MAX_WELDS];
+            if snap && let Some(screen) = setup.screens.get(self.screen) {
+                let others = screen.layers.iter().enumerate().filter(|&(j, l)| Some(j) != self.selected && enabled(l));
+                let grabbed = points[i];
+                let found = others.flat_map(|(j, l)| {
+                    self.points(l)
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(move |(k, q)| (dist(q, grabbed) <= WELD_DISTANCE).then_some((j, k)))
+                });
+                for (slot, w) in welds.iter_mut().zip(found) {
+                    *slot = Some(w);
+                }
+            }
             self.corner = i;
-            self.drag = Some(Drag::Corner(i));
+            self.drag = Some(Drag::Corner { i, welds, snap: snap_reach });
             return true;
         }
         let Some(screen) = setup.screens.get(self.screen) else { return false };
-        let enabled = |l: &ScreenLayer| match l {
-            ScreenLayer::Slice(s) => s.enabled,
-            ScreenLayer::Mask(m) => m.enabled,
-        };
         let hit = screen.layers.iter().enumerate().rev().find_map(|(i, l)| {
             let outlines = self.layer_outline(l);
             (enabled(l) && outlines.iter().filter(|o| inside(o, p)).count() % 2 == 1).then_some(i)
@@ -329,7 +479,7 @@ impl Editor {
                 self.corner = 0;
             }
             self.selected = Some(i);
-            self.drag = Some(Drag::Move { last: p });
+            self.drag = Some(Drag::Move { start: p, applied: [0.0, 0.0], snap: snap_reach });
             return true;
         }
         false
@@ -339,10 +489,34 @@ impl Editor {
     pub fn drag_to(&mut self, setup: &mut OutputSetup, p: Point) -> bool {
         let Some(drag) = self.drag else { return false };
         match drag {
-            Drag::Corner(i) => self.set_point(setup, i, p),
-            Drag::Move { last } => {
-                self.drag = Some(Drag::Move { last: p });
-                self.shift(setup, [p[0] - last[0], p[1] - last[1]])
+            Drag::Corner { i, welds, snap } => {
+                let p = match snap {
+                    Some(reach) => self.targets(setup, &welds).snap(p, reach),
+                    None => p,
+                };
+                let mut changed = self.set_point(setup, i, p);
+                for &(j, k) in welds.iter().flatten() {
+                    changed |= self.set_point_at(setup, j, k, p);
+                }
+                changed
+            }
+            Drag::Move { start, applied, snap } => {
+                let mut d = [p[0] - start[0], p[1] - start[1]];
+                if let Some(reach) = snap {
+                    // Snap the layer's corners (a mask's points) where they would land.
+                    let all = self.selected_points(setup);
+                    let is_slice = self
+                        .selected
+                        .and_then(|i| setup.screens.get(self.screen)?.layers.get(i))
+                        .is_some_and(|l| matches!(l, ScreenLayer::Slice(_)));
+                    let own = if is_slice { &all[..all.len().min(4)] } else { &all[..] };
+                    let moved: Vec<Point> =
+                        own.iter().map(|q| [q[0] - applied[0] + d[0], q[1] - applied[1] + d[1]]).collect();
+                    let off = self.targets(setup, &[]).snap_offset(&moved, reach);
+                    d = [d[0] + off[0], d[1] + off[1]];
+                }
+                self.drag = Some(Drag::Move { start, applied: d, snap });
+                self.shift(setup, [d[0] - applied[0], d[1] - applied[1]])
             }
         }
     }
@@ -686,6 +860,64 @@ impl Editor {
     }
 }
 
+impl Editor {
+    /// The guide of the screen being edited for this stage.
+    pub fn guide<'a>(&self, setup: &'a OutputSetup) -> Option<&'a Guide> {
+        let g = &setup.screens.get(self.screen)?.guides;
+        Some(match self.stage {
+            Stage::Input => &g.input,
+            Stage::Output => &g.output,
+        })
+    }
+
+    fn guide_mut<'a>(&self, setup: &'a mut OutputSetup) -> Option<&'a mut Guide> {
+        let g = &mut setup.screens.get_mut(self.screen)?.guides;
+        Some(match self.stage {
+            Stage::Input => &mut g.input,
+            Stage::Output => &mut g.output,
+        })
+    }
+
+    /// Shows `source` as this stage's guide.
+    pub fn set_guide(&mut self, setup: &mut OutputSetup, source: GuideSource) -> bool {
+        let Some(g) = self.guide_mut(setup) else { return false };
+        let changed = g.source != source;
+        g.source = source;
+        changed
+    }
+
+    pub fn set_guide_opacity(&mut self, setup: &mut OutputSetup, opacity: f32) -> bool {
+        let Some(g) = self.guide_mut(setup) else { return false };
+        g.opacity = opacity.clamp(0.0, 1.0);
+        true
+    }
+
+    /// Adds one mask per outline (screen pixels), named Surface 1, 2…, each showing its inside
+    /// (Resolume's Invert), so together they show the content only on the surfaces. Returns how
+    /// many were added; the first becomes the selection.
+    pub fn add_surface_masks(&mut self, setup: &mut OutputSetup, outlines: &[Vec<Point>]) -> usize {
+        let Some(screen) = setup.screens.get_mut(self.screen) else { return 0 };
+        let id = Self::next_id(screen);
+        let n = screen.masks().filter(|m| m.name.starts_with("Surface ")).count();
+        let first = screen.layers.len();
+        let shapes = outlines.iter().filter(|o| o.len() >= 3);
+        for (k, o) in (0u64..).zip(shapes) {
+            screen.layers.push(ScreenLayer::Mask(Mask {
+                id: id + k,
+                name: format!("Surface {}", n as u64 + k + 1),
+                enabled: true,
+                invert: true,
+                contours: vec![Contour::polygon(o.clone())],
+            }));
+        }
+        let added = screen.layers.len() - first;
+        if added > 0 {
+            (self.selected, self.corner, self.stage) = (Some(first), 0, Stage::Output);
+        }
+        added
+    }
+}
+
 /// The warp grid points the editor shows as handles: all but the four corners, which the corner
 /// pin moves. Handle `4 + k` is the `k`th of these.
 pub fn grid_handles(warp: &Warp) -> impl Iterator<Item = usize> + '_ {
@@ -720,6 +952,13 @@ pub fn polyline_commands(lines: &[Vec<Point>]) -> String {
         }
     }
     s.trim_start().to_owned()
+}
+
+fn enabled(layer: &ScreenLayer) -> bool {
+    match layer {
+        ScreenLayer::Slice(s) => s.enabled,
+        ScreenLayer::Mask(m) => m.enabled,
+    }
 }
 
 fn dist(a: Point, b: Point) -> f32 {
@@ -774,10 +1013,10 @@ mod tests {
         let mut s = setup();
         let mut e = Editor::default();
         // A press inside picks the slice; a second press on its corner grabs the corner.
-        assert!(e.press(&mut s, [900.0, 500.0], 20.0));
+        assert!(e.press(&mut s, [900.0, 500.0], 20.0, false));
         assert_eq!(e.selected, Some(0));
         e.release();
-        assert!(e.press(&mut s, [1915.0, 6.0], 20.0));
+        assert!(e.press(&mut s, [1915.0, 6.0], 20.0, false));
         assert_eq!(e.corner, 1);
         e.drag_to(&mut s, [1700.0, 120.0]);
         assert!(e.release());
@@ -808,7 +1047,7 @@ mod tests {
         let mut e = Editor { stage: Stage::Input, selected: Some(0), ..Default::default() };
         e.reset(&mut s);
         // Drag from the middle: the whole input moves.
-        assert!(e.press(&mut s, [960.0, 540.0], 20.0));
+        assert!(e.press(&mut s, [960.0, 540.0], 20.0, false));
         e.drag_to(&mut s, [1060.0, 540.0]);
         e.release();
         let ScreenLayer::Slice(sl) = &s.screens[0].layers[0] else { unreachable!() };
@@ -838,7 +1077,7 @@ mod tests {
         let screen = &s.screens[0];
         assert!(screen.shows([960.0, 540.0]) && !screen.shows([10.0, 10.0]), "inverted: shows its inside");
         // Drag its top-left point to the screen corner.
-        assert!(e.press(&mut s, [482.0, 272.0], 20.0));
+        assert!(e.press(&mut s, [482.0, 272.0], 20.0, false));
         e.drag_to(&mut s, [0.0, 0.0]);
         e.release();
         assert!(s.screens[0].shows([100.0, 100.0]));
@@ -880,7 +1119,7 @@ mod tests {
         let pts = e.points(&s.screens[0].layers[0]);
         assert_eq!(pts.len(), 9);
         // Grab the middle grid point and pull it right: the middle of the slice follows.
-        assert!(e.press(&mut s, [960.0, 540.0], 20.0));
+        assert!(e.press(&mut s, [960.0, 540.0], 20.0, false));
         assert_eq!(e.corner, 4 + 2, "middle point of the grid");
         e.drag_to(&mut s, [1060.0, 540.0]);
         assert!(e.release());
@@ -892,7 +1131,7 @@ mod tests {
         let mid = slice(&s).warp.map(0.5, 0.5);
         assert!((mid[0] - 1000.0).abs() < 0.1 && (mid[1] - 550.0).abs() < 0.1, "{mid:?}");
         // Moving the corner pin carries the grid with it.
-        e.press(&mut s, [5.0, 5.0], 20.0);
+        e.press(&mut s, [5.0, 5.0], 20.0, false);
         e.drag_to(&mut s, [100.0, 0.0]);
         e.release();
         assert!(slice(&s).warp.map(0.5, 0.5)[0] > 1000.0);
@@ -973,6 +1212,104 @@ mod tests {
         let bars = soft_edge_bars(&s);
         assert_eq!((bars[1].1, bars[5].2.as_str()), (0.25, "3.00"));
         assert!(!e.set_soft_edge(&mut s, 6, 0.0));
+    }
+
+    /// Two slices side by side: left 0..900, right 1000..1920, full height.
+    fn two_slices() -> (OutputSetup, Editor) {
+        let mut s = setup();
+        let mut e = Editor::default();
+        e.add_slice(&mut s);
+        e.selected = Some(0);
+        e.set_corner(&mut s, 1, 0, 900.0);
+        e.set_corner(&mut s, 2, 0, 900.0);
+        e.selected = Some(1);
+        e.set_corner(&mut s, 0, 0, 1000.0);
+        e.set_corner(&mut s, 3, 0, 1000.0);
+        (s, e)
+    }
+
+    fn corners(s: &OutputSetup, layer: usize) -> Quad {
+        match &s.screens[0].layers[layer] {
+            ScreenLayer::Slice(sl) => sl.warp.dst,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_dragged_corner_snaps_to_points_edges_and_the_centre() {
+        let (mut s, mut e) = two_slices();
+        e.selected = Some(0);
+        // Near the right slice's top-left corner: lands exactly on it.
+        assert!(e.press(&mut s, [900.0, 0.0], 20.0, true));
+        e.drag_to(&mut s, [990.0, 8.0]);
+        assert_eq!(corners(&s, 0)[1], [1000.0, 0.0]);
+        // Near the right slice's left edge, away from its corners: lands on the edge.
+        e.drag_to(&mut s, [1012.0, 300.0]);
+        assert_eq!(corners(&s, 0)[1], [1000.0, 300.0]);
+        // Near the screen's centre lines: snaps per axis.
+        e.drag_to(&mut s, [700.0, 530.0]);
+        assert_eq!(corners(&s, 0)[1], [700.0, 540.0]);
+        e.release();
+        // Without snapping it goes where the pointer is.
+        assert!(e.press(&mut s, [700.0, 540.0], 20.0, false));
+        e.drag_to(&mut s, [990.0, 8.0]);
+        assert_eq!(corners(&s, 0)[1], [990.0, 8.0]);
+    }
+
+    #[test]
+    fn shared_corners_move_together_until_ctrl() {
+        let (mut s, mut e) = two_slices();
+        e.selected = Some(0);
+        // Glue the left slice's top-right corner onto the right slice's top-left.
+        e.press(&mut s, [900.0, 0.0], 20.0, true);
+        e.drag_to(&mut s, [995.0, 3.0]);
+        e.release();
+        assert_eq!(corners(&s, 0)[1], corners(&s, 1)[0]);
+        // Dragging the shared corner moves both slices.
+        assert!(e.press(&mut s, [1000.0, 0.0], 20.0, true));
+        e.drag_to(&mut s, [930.0, 100.0]);
+        e.release();
+        assert_eq!((corners(&s, 0)[1], corners(&s, 1)[0]), ([930.0, 100.0], [930.0, 100.0]));
+        assert_eq!(corners(&s, 1)[1], [1920.0, 0.0], "only the shared corner moves");
+        // Ctrl (no snapping) pulls them apart.
+        assert!(e.press(&mut s, [930.0, 100.0], 20.0, false));
+        e.drag_to(&mut s, [900.0, 0.0]);
+        e.release();
+        assert_eq!((corners(&s, 0)[1], corners(&s, 1)[0]), ([900.0, 0.0], [930.0, 100.0]));
+    }
+
+    #[test]
+    fn a_moved_mask_snaps_its_edges() {
+        let mut s = setup();
+        let mut e = Editor::default();
+        e.add_mask(&mut s); // 480..1440 × 270..810
+        // Drag it left so its left edge comes within reach of the screen's edge.
+        assert!(e.press(&mut s, [960.0, 540.0], 20.0, true));
+        e.drag_to(&mut s, [490.0, 540.0]);
+        e.release();
+        let ScreenLayer::Mask(m) = &s.screens[0].layers[1] else { unreachable!() };
+        assert_eq!(m.contours[0].points[0], [0.0, 270.0], "left edge on the screen edge");
+    }
+
+    #[test]
+    fn guides_per_stage_and_surface_masks() {
+        let mut s = setup();
+        let mut e = Editor::default();
+        let photo = GuideSource::Image { path: "/venue.jpg".into() };
+        assert!(e.set_guide(&mut s, photo.clone()));
+        assert!(!e.set_guide(&mut s, photo.clone()), "same source: nothing to do");
+        e.set_guide_opacity(&mut s, 1.5);
+        assert_eq!(s.screens[0].guides.output, Guide { source: photo, opacity: 1.0 });
+        assert_eq!(e.at_stage(Stage::Input).guide(&s).unwrap().source, GuideSource::None);
+
+        let tri = vec![[100.0, 100.0], [300.0, 100.0], [200.0, 300.0]];
+        let sq = vec![[1000.0, 500.0], [1200.0, 500.0], [1200.0, 700.0], [1000.0, 700.0]];
+        assert_eq!(e.add_surface_masks(&mut s, &[tri, sq, vec![[0.0, 0.0]]]), 2);
+        assert_eq!(e.selected, Some(1));
+        let screen = &s.screens[0];
+        let names: Vec<_> = screen.masks().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Surface 1", "Surface 2"]);
+        assert!(screen.shows([200.0, 150.0]) && screen.shows([1100.0, 600.0]) && !screen.shows([600.0, 600.0]));
     }
 
     #[test]
