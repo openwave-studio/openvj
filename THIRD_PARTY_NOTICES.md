@@ -37,9 +37,6 @@ out.
 - **Inter Tabular**: [Inter](https://github.com/rsms/inter) by Rasmus Andersson, with tabular
   digits made the default, under the SIL Open Font License 1.1
   ([OFL.txt](crates/openvj-app/ui/fonts/OFL.txt)).
-- **Zen Dots** by Yoshimichi Ohira ([googlefonts/zen-dots](https://github.com/googlefonts/zen-dots)),
-  unchanged, under the SIL Open Font License 1.1
-  ([OFL-ZenDots.txt](crates/openvj-app/ui/fonts/OFL-ZenDots.txt)).
 
 ## Libraries
 

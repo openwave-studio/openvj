@@ -11,6 +11,7 @@ import { Scope, ParamData } from "state.slint";
 import { BlendPicker, BandMeters, ModParam, FlatButton } from "controls.slint";
 import { LineEdit } from "std-widgets.slint";
 import { Shadertoy } from "shadertoy.slint";
+import { BrandMark, Wordmark } from "brand.slint";
 
 /// The gear on the toolbar.
 export component GearIcon inherits Path {
@@ -673,11 +674,11 @@ export component SettingsOverlay inherits Rectangle {
                         if root.page == 5: VerticalLayout {
                             alignment: start;
                             spacing: 8px;
-                            Text {
-                                text: "openVJ";
-                                color: Theme.text;
-                                font-family: Theme.brand-font;
-                                font-size: 24px;
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 10px;
+                                BrandMark { width: 30px; height: 30px; }
+                                Wordmark { height: 24px; y: 3px; }
                             }
                             Text {
                                 text: "Version " + root.app-version;
@@ -693,7 +694,7 @@ export component SettingsOverlay inherits Rectangle {
                             Rectangle { height: 8px; }
                             PrefHeading { text: "CREDITS"; }
                             Text {
-                                text: "Bundled ISF shaders from Ghost Arcade, © Risk Capital Media LLC and contributors, under the AGPL-3.0 (github.com/riskcapital/ghost-arcade).\nVideo decoding by FFmpeg (ffmpeg.org) under the LGPL-2.1-or-later, with libvpx (BSD).\nSyphon (syphon.github.io), © Tom Butterworth and Anton Marini, under the BSD licence below.\nTypefaces: Inter (Inter Tabular) and Zen Dots, both under the SIL Open Font License.\nThanks to Varda (github.com/im-knots/varda) for the projection mapping reference. Styled after openDJ.\nThe full notices and licence texts are in openVJ.app/Contents/Resources/ThirdParty and THIRD_PARTY_NOTICES.md in the repository.";
+                                text: "Bundled ISF shaders from Ghost Arcade, © Risk Capital Media LLC and contributors, under the AGPL-3.0 (github.com/riskcapital/ghost-arcade).\nVideo decoding by FFmpeg (ffmpeg.org) under the LGPL-2.1-or-later, with libvpx (BSD).\nSyphon (syphon.github.io), © Tom Butterworth and Anton Marini, under the BSD licence below.\nTypeface: Inter (as Inter Tabular), under the SIL Open Font License.\nThanks to Varda (github.com/im-knots/varda) for the projection mapping reference. Styled after openDJ.\nThe full notices and licence texts are in openVJ.app/Contents/Resources/ThirdParty and THIRD_PARTY_NOTICES.md in the repository.";
                                 color: Theme.text-dim;
                                 font-size: 12px;
                                 wrap: word-wrap;

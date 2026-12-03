@@ -1,9 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="openVJ Diamond Pulse">
-<rect width="256" height="256" rx="58" fill="#151329"/>
-<g fill="none" stroke-linecap="round">
-  <rect x="-70.5" y="-70.5" width="141" height="141" rx="23.97" transform="translate(128 128) rotate(45)" stroke="#4FE6DA" stroke-width="12"/>
-  <rect x="-47.5" y="-47.5" width="95" height="95" rx="16.15" transform="translate(128 128) rotate(30)" stroke="#4FE6DA" stroke-width="10"/>
-  <rect x="-29.5" y="-29.5" width="59" height="59" rx="10.03" transform="translate(128 128) rotate(15)" stroke="#4FE6DA" stroke-width="9"/>
-  <rect x="-13.5" y="-13.5" width="27" height="27" rx="4.59" transform="translate(128 128) rotate(0)" stroke="#4FE6DA" stroke-width="8"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="openVJ">
+<title>openVJ</title>
+<defs>
+  <linearGradient id="ink" x1=".15" y1="0" x2=".85" y2="1"><stop stop-color="#D4FFFB"/><stop offset="1" stop-color="#1FAFA4"/></linearGradient>
+  <linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#123A3D"/><stop offset="1" stop-color="#06100F"/></linearGradient>
+  <radialGradient id="light" cx=".28" cy="0" r="1"><stop stop-color="#7FFFF3" stop-opacity=".2"/><stop offset="1" stop-color="#7FFFF3" stop-opacity="0"/></radialGradient>
+  <linearGradient id="edge" x2=".4" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".32"/><stop offset=".45" stop-color="#FFFFFF" stop-opacity=".05"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".12"/></linearGradient>
+</defs>
+<rect x="2" y="2" width="252" height="252" rx="57" fill="url(#tile)"/>
+<rect x="2" y="2" width="252" height="252" rx="57" fill="url(#light)"/>
+<path d="M144.35 48.18L207.82 111.65A23.12 23.12 0 0 1 207.82 144.35L144.35 207.82A23.12 23.12 0 0 1 111.65 207.82L48.18 144.35A23.12 23.12 0 0 1 48.18 111.65L111.65 48.18A23.12 23.12 0 0 1 144.35 48.18Z" fill="none" stroke="url(#ink)" stroke-width="18" stroke-linejoin="round"/><path d="M124.71 72.98L177.29 103.34A15.64 15.64 0 0 1 183.02 124.71L152.66 177.29A15.64 15.64 0 0 1 131.29 183.02L78.71 152.66A15.64 15.64 0 0 1 72.98 131.29L103.34 78.71A15.64 15.64 0 0 1 124.71 72.98Z" fill="none" stroke="url(#ink)" stroke-width="5" stroke-linejoin="round"/><path d="M117.02 95.03L153.99 104.94A9.86 9.86 0 0 1 160.97 117.02L151.06 153.99A9.86 9.86 0 0 1 138.98 160.97L102.01 151.06A9.86 9.86 0 0 1 95.03 138.98L104.94 102.01A9.86 9.86 0 0 1 117.02 95.03Z" fill="none" stroke="url(#ink)" stroke-width="4" stroke-linejoin="round"/><path d="M122.06 119.00L133.94 119.00A3.06 3.06 0 0 1 137.00 122.06L137.00 133.94A3.06 3.06 0 0 1 133.94 137.00L122.06 137.00A3.06 3.06 0 0 1 119.00 133.94L119.00 122.06A3.06 3.06 0 0 1 122.06 119.00Z" fill="url(#ink)"/>
+<rect x="2.75" y="2.75" width="250.5" height="250.5" rx="56.25" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
 </svg>

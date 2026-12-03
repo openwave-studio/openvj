@@ -9,15 +9,13 @@ import "fonts/InterTabular-Regular.otf";
 import "fonts/InterTabular-Medium.otf";
 import "fonts/InterTabular-SemiBold.otf";
 import "fonts/InterTabular-Bold.otf";
-import "fonts/ZenDots-Regular.ttf";
 
 import { ModNames } from "state.slint";
 
 export global Theme {
-    // Typefaces: the interface (Inter with tabular digits, so BPM and timecodes
-    // don't jitter) and the wordmark.
+    // Typeface: Inter with tabular digits, so BPM and timecodes don't jitter.
+    // The wordmark is drawn as paths (brand.slint).
     out property <string> font-family: "Inter Tabular";
-    out property <string> brand-font: "Zen Dots";
 
     // The accent: the logo, active and selected things, the output.
     out property <color> accent: #4fe6da;

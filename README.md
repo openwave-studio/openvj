@@ -186,4 +186,4 @@ openVJ is GPL-3.0-or-later. See [LICENSE](LICENSE). Slint is used under its GPLv
 - **FFmpeg**: the Mac app includes a decode-only build of [FFmpeg](https://ffmpeg.org) under the LGPL-2.1-or-later, with libvpx (BSD), built by [scripts/build-ffmpeg-macos.sh](scripts/build-ffmpeg-macos.sh). openVJ runs it as a separate program.
 - **Syphon**: [Syphon.framework](https://syphon.github.io) by Tom Butterworth and Anton Marini, under its BSD licence.
 - **Varda**: [Varda](https://github.com/im-knots/varda) (MIT) is the reference for the projection mapping and camera input.
-- **Fonts**: Inter (as Inter Tabular) and Zen Dots, under the SIL Open Font License.
+- **Fonts**: Inter (as Inter Tabular), under the SIL Open Font License. The openVJ wordmark is drawn as outlines (shared with openDJ), not set in a font.

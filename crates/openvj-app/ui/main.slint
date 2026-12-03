@@ -4,6 +4,7 @@ import { Scope, BlendHeadings, ModNames, AudioLevels, MidiLearn, ParamData, Effe
 import { Fader, ToggleButton, FlatButton, BlendPicker, PanelTitle, Monitor, BandMeters, MidiSpot } from "controls.slint";
 import { PropertiesPanel } from "properties.slint";
 import { TabButton } from "controls.slint";
+import { BrandMark, Wordmark } from "brand.slint";
 import { SettingsOverlay, GearIcon } from "settings.slint";
 import { MappingWindow, MapLayer, MapHandle, MapCorner } from "mapping.slint";
 import { Layouts, LayoutPicker } from "layouts.slint";
@@ -770,27 +771,16 @@ component Toolbar inherits Rectangle {
             }
         }
 
-        // Wordmark, in openDJ's typeface with the mark in the accent.
+        // The logo: the Diamond Pulse mark in the accent and "openVJ" in openDJ's letterforms.
         HorizontalLayout {
             horizontal-stretch: 0;
-            spacing: 8px;
-            Path {
-                width: 26px;
-                height: 18px;
+            spacing: 7px;
+            BrandMark {
                 y: (parent.height - self.height) / 2;
-                viewbox-width: 26;
-                viewbox-height: 18;
-                stroke: Theme.accent;
-                stroke-width: 2px;
-                fill: transparent;
-                commands: "M 3 1 L 23 1 Q 25 1 25 3 L 25 15 Q 25 17 23 17 L 3 17 Q 1 17 1 15 L 1 3 Q 1 1 3 1 Z M 10.5 5.5 L 17 9 L 10.5 12.5 Z";
             }
-            Text {
-                text: "openVJ";
-                color: Theme.text;
-                font-family: Theme.brand-font;
-                font-size: 19px;
-                vertical-alignment: center;
+            Wordmark {
+                height: 17px;
+                y: (parent.height - self.height) / 2;
             }
             Text {
                 text: "alpha";
