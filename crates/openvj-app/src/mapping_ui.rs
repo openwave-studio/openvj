@@ -3,16 +3,19 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use openvj_core::{OutputSetup, PointMode, ScreenLayer};
+use openvj_core::{GuideSource, OutputSetup, Point, PointMode, ScreenLayer};
+use openvj_media::Frame;
+use openvj_media::live::LiveSource;
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::window::{Fullscreen, Window as WinitWindow};
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
 use super::App;
 use crate::mapping::{
-    CORNER_NAMES, Monitor, Stage, color_bars, find_monitor, grid_handles, grid_lines, path_commands, polyline_commands,
-    soft_edge_bars,
+    CORNER_NAMES, Detect, Monitor, Stage, color_bars, find_monitor, grid_handles, grid_lines, path_commands,
+    polyline_commands, soft_edge_bars,
 };
+use crate::mapping_detect::{self, Method, SETTING_NAMES};
 use crate::{MainWindow, MapColor, MapCorner, MapHandle, MapLayer, MapScreen, MappingWindow, OutputWindow};
 
 /// How close to a corner a press grabs it, as a share of the canvas's longer side.
@@ -20,6 +23,41 @@ const REACH: f32 = 0.015;
 
 /// How often to look for displays being connected or removed.
 const MONITOR_POLL: Duration = Duration::from_secs(2);
+
+/// How often Detect surfaces looks at a camera guide again.
+const DETECT_CAMERA_EVERY: Duration = Duration::from_millis(500);
+
+/// A guide picture: its pixels (for Detect surfaces) and the image the canvas shows.
+struct Picture {
+    frame: Frame,
+    image: Image,
+}
+
+impl Picture {
+    fn new(frame: Frame) -> Self {
+        let buf =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&frame.rgba, frame.width, frame.height);
+        Self { image: Image::from_rgba8(buf), frame }
+    }
+}
+
+/// The guide picture of the stage being edited.
+#[derive(Default)]
+pub struct GuidePicture {
+    /// The image file read last, and its picture (`Err`: why it couldn't be read).
+    file: Option<(String, Result<Picture, String>)>,
+    /// The newest frame of the camera guide, and which camera it came from.
+    camera: Option<(LiveSource, Picture)>,
+    /// The canvas needs the guide image again.
+    dirty: bool,
+    detected: Option<Instant>,
+}
+
+fn read_image(path: &str) -> Result<Picture, String> {
+    let img = image::open(path).map_err(|e| format!("Couldn't read the guide image: {e}"))?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Ok(Picture::new(Frame { width, height, rgba: img.into_raw() }))
+}
 
 /// The output windows of screens 2 and up (screen 1 uses the main output window).
 #[derive(Default)]
@@ -121,6 +159,9 @@ impl App {
 
     pub fn map_stage(&mut self, stage: i32) {
         self.mapping.editor.stage = if stage == 0 { Stage::Input } else { Stage::Output };
+        if stage == 0 {
+            self.mapping.detect = None; // Detection works on the screen.
+        }
         self.mapping.editor.release();
         self.mapping_view_dirty = true;
         self.images_dirty = true;
@@ -131,9 +172,227 @@ impl App {
         self.mapping_view_dirty = true;
     }
 
-    pub fn map_pressed(&mut self, x: f32, y: f32) {
+    /// `free`: Ctrl (Cmd on macOS) is held, so the drag neither snaps nor carries welded points.
+    pub fn map_pressed(&mut self, x: f32, y: f32, free: bool) {
         let reach = self.reach();
-        self.edit_mapping(false, |e, s| e.press(s, [x, y], reach));
+        let snap = self.mapping.snap && !free;
+        self.edit_mapping(false, |e, s| e.press(s, [x, y], reach, snap));
+    }
+
+    pub fn map_toggle_snap(&mut self) {
+        self.mapping.snap = !self.mapping.snap;
+        self.mapping_view_dirty = true;
+    }
+
+    // ---------------------------------------------------------------- guides
+
+    /// The guide source of the stage being edited.
+    fn guide_source(&self) -> GuideSource {
+        let setup = self.mapping.setup.as_ref();
+        setup.and_then(|s| self.mapping.editor.guide(s)).map(|g| g.source.clone()).unwrap_or_default()
+    }
+
+    /// The camera to open for the guide, while the mapping window shows a stage with a camera guide.
+    pub fn guide_camera(&self) -> Option<LiveSource> {
+        if !self.mapping_window_open {
+            return None;
+        }
+        match self.guide_source() {
+            GuideSource::Camera { name, id } => Some(LiveSource::Camera { name, id }),
+            _ => None,
+        }
+    }
+
+    /// A new frame from the camera guide.
+    pub fn guide_camera_frame(&mut self, frame: Frame) {
+        let Some(source) = self.guide_camera() else { return };
+        self.guide.camera = Some((source, Picture::new(frame)));
+        self.guide.dirty = true;
+        self.mapping_view_dirty = true;
+        if self.mapping.detect.is_some() && self.guide.detected.is_none_or(|t| t.elapsed() >= DETECT_CAMERA_EVERY) {
+            self.run_detect();
+        }
+    }
+
+    /// The guide picture now, reading an image file the first time it's shown. `Err` says why
+    /// there is none to show.
+    fn guide_picture(&mut self) -> Result<&Picture, String> {
+        match self.guide_source() {
+            GuideSource::None => Err(String::new()),
+            GuideSource::Image { path } => {
+                if self.guide.file.as_ref().is_none_or(|(p, _)| *p != path) {
+                    let picture = read_image(&path);
+                    self.guide.file = Some((path, picture));
+                }
+                match &self.guide.file {
+                    Some((_, Ok(p))) => Ok(p),
+                    Some((_, Err(e))) => Err(e.clone()),
+                    None => Err(String::new()),
+                }
+            }
+            GuideSource::Camera { name, id } => {
+                let want = LiveSource::Camera { name, id };
+                match &self.guide.camera {
+                    Some((source, p)) if *source == want => Ok(p),
+                    _ => Err("Waiting for the camera…".into()),
+                }
+            }
+        }
+    }
+
+    /// The guide menu: 0 None, 1 an image (picked in a file dialog, see [`App::map_guide_image`]),
+    /// 2 and up the cameras.
+    pub fn map_guide_picked(&mut self, i: i32) {
+        let source = match i {
+            0 => GuideSource::None,
+            i if i >= 2 => match self.cameras.get((i - 2) as usize) {
+                Some(c) => GuideSource::Camera { name: c.name.clone(), id: c.id.clone() },
+                None => return,
+            },
+            _ => {
+                self.mapping_view_dirty = true; // Show the guide as it was.
+                return;
+            }
+        };
+        self.set_guide(source);
+    }
+
+    pub fn map_guide_image(&mut self, path: &std::path::Path) {
+        self.guide.file = None; // Read it again, even if it's the same file.
+        self.set_guide(GuideSource::Image { path: path.to_string_lossy().into_owned() });
+    }
+
+    fn set_guide(&mut self, source: GuideSource) {
+        self.edit_mapping(true, |e, s| e.set_guide(s, source));
+        self.guide.dirty = true;
+        if self.mapping.detect.is_some() {
+            self.run_detect();
+        }
+    }
+
+    pub fn map_guide_opacity(&mut self, v: f32) {
+        self.edit_mapping(true, |e, s| e.set_guide_opacity(s, v));
+    }
+
+    // ---------------------------------------------------------------- detect surfaces
+
+    /// Opens the Detect surfaces panel on the Output transformation stage.
+    pub fn map_detect_open(&mut self) {
+        if self.mapping.editor.stage != Stage::Output {
+            self.map_stage(1);
+        }
+        self.mapping.detect.get_or_insert_with(Detect::default);
+        self.run_detect();
+    }
+
+    pub fn map_detect_close(&mut self) {
+        self.mapping.detect = None;
+        self.mapping_view_dirty = true;
+    }
+
+    pub fn map_detect_method(&mut self, i: i32) {
+        if let Some(d) = &mut self.mapping.detect {
+            d.settings.method = Method::from_index(i.max(0) as usize);
+        }
+        self.run_detect();
+    }
+
+    pub fn map_detect_setting(&mut self, i: i32, v: f32) {
+        if let Some(d) = &mut self.mapping.detect {
+            d.settings.set_bar(i.max(0) as usize, v);
+        }
+        self.run_detect();
+    }
+
+    /// Adds a mask per surface found and closes the panel.
+    pub fn map_detect_create(&mut self) {
+        let Some(found) = self.mapping.detect.take().map(|d| d.found) else { return };
+        self.edit_mapping(true, |e, s| e.add_surface_masks(s, &found) > 0);
+        self.images_dirty = true;
+    }
+
+    /// Finds surfaces in the guide picture, stretched over the screen.
+    fn run_detect(&mut self) {
+        self.mapping_view_dirty = true;
+        self.guide.detected = Some(Instant::now());
+        let Some(settings) = self.mapping.detect.as_ref().map(|d| d.settings) else { return };
+        let [w, h] = self.canvas_size();
+        let found: Vec<Vec<Point>> = match self.guide_picture() {
+            Ok(p) => mapping_detect::detect(&p.frame.rgba, p.frame.width, p.frame.height, &settings)
+                .into_iter()
+                .map(|o| o.into_iter().map(|[x, y]| [x * w, y * h]).collect())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if let Some(d) = &mut self.mapping.detect {
+            d.found = found;
+        }
+    }
+
+    /// Pushes the guide and the Detect surfaces panel to the mapping window.
+    fn sync_guide(&mut self, win: &MappingWindow, images: bool) {
+        win.set_snap(self.mapping.snap);
+        let source = self.guide_source();
+        let opacity =
+            self.mapping.setup.as_ref().and_then(|s| self.mapping.editor.guide(s)).map_or(0.25, |g| g.opacity);
+        win.set_guide_opacity(MapColor {
+            name: "Opacity".into(),
+            value: opacity,
+            display: format!("{:.0}%", opacity * 100.0).into(),
+        });
+        let mut sources = vec![slint::SharedString::from("None")];
+        sources.push(match &source {
+            GuideSource::Image { path } => {
+                let name = std::path::Path::new(path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into());
+                format!("Image: {name}").into()
+            }
+            _ => "Image…".into(),
+        });
+        sources.extend(self.cameras.iter().map(|c| slint::SharedString::from(format!("Camera: {}", c.name))));
+        let index = match &source {
+            GuideSource::None => 0,
+            GuideSource::Image { .. } => 1,
+            GuideSource::Camera { name, id } => match openvj_media::live::find_camera(&self.cameras, name, id) {
+                Some(i) => i as i32 + 2,
+                None => {
+                    sources.push(format!("Camera: {name} (not connected)").into());
+                    sources.len() as i32 - 1
+                }
+            },
+        };
+        win.set_guide_sources(ModelRc::from(Rc::new(VecModel::from(sources))));
+        win.set_guide_index(index);
+        let (has, note, image) = match self.guide_picture() {
+            Ok(p) => (true, String::new(), Some(p.image.clone())),
+            Err(e) => (false, e, None),
+        };
+        win.set_has_guide(has);
+        win.set_guide_note(note.into());
+        if images || std::mem::take(&mut self.guide.dirty) {
+            win.set_guide(image.unwrap_or_default());
+        }
+
+        let detect = self.mapping.detect.as_ref();
+        win.set_detecting(detect.is_some());
+        if let Some(d) = detect {
+            win.set_detect_method(d.settings.method.index() as i32);
+            let bars = d.settings.bars();
+            let rows: Vec<MapColor> = SETTING_NAMES
+                .iter()
+                .zip(bars)
+                .map(|(name, v)| MapColor {
+                    name: (*name).into(),
+                    value: v,
+                    display: format!("{:.0}%", v * 100.0).into(),
+                })
+                .collect();
+            win.set_detect_settings(ModelRc::from(Rc::new(VecModel::from(rows))));
+            let paths: Vec<String> = d.found.iter().map(|o| path_commands(o)).collect();
+            win.set_detect_outlines(paths.join(" ").into());
+            win.set_detect_count(d.found.len() as i32);
+        } else {
+            win.set_detect_outlines("".into());
+        }
     }
 
     pub fn map_dragged(&mut self, x: f32, y: f32) {
@@ -414,6 +673,7 @@ impl App {
             }
         }
 
+        self.sync_guide(&win, images);
         let screens = self.mapping.setup.as_ref().map(|s| s.screens.as_slice()).unwrap_or_default();
         let monitors = &self.mapping.monitors;
         let rows: Vec<MapScreen> = screens
@@ -549,9 +809,11 @@ impl App {
         win.set_corners(ModelRc::from(Rc::new(VecModel::from(corners))));
         win.set_hint(
             match stage {
-                Stage::Input => "Drag a slice to move what it takes from the composition, or a corner to reshape it",
+                Stage::Input => {
+                    "Drag a slice to move what it takes from the composition, or a corner to reshape it · hold Ctrl (⌘ on Mac) to drag without snapping"
+                }
                 Stage::Output => {
-                    "Drag a corner to pin it, or a small grid point to bend the slice · arrows nudge 1 px, Shift+arrows 10 px · Tab picks the next point"
+                    "Drag a corner to pin it, or a small grid point to bend the slice · arrows nudge 1 px, Shift+arrows 10 px · Tab picks the next point · Ctrl (⌘) drags without snapping"
                 }
             }
             .into(),

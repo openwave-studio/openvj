@@ -24,6 +24,20 @@ const MAPPED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
         <ParamRange name="Brightness" T="DOUBLE" default="0" value="0.1"/>
         <ParamRange name="Blue" T="DOUBLE" default="0" value="-0.2"/>
       </Params>
+      <guides>
+        <ScreenGuide name="ScreenGuide" type="0">
+          <Params name="Params">
+            <ParamPixels name="Image"/>
+            <ParamRange name="Opacity" T="DOUBLE" default="0.25" value="0.25"/>
+          </Params>
+        </ScreenGuide>
+        <ScreenGuide name="ScreenGuide" type="1">
+          <Params name="Params">
+            <ParamPixels name="Image" fileName="/Users/vj/Venue/stage.png"/>
+            <ParamRange name="Opacity" T="DOUBLE" default="0.25" value="0.4"/>
+          </Params>
+        </ScreenGuide>
+      </guides>
       <layers>
         <Slice uniqueId="11">
           <Params name="Common">
@@ -219,6 +233,9 @@ fn reads_warps_polygons_and_masks() {
     assert_eq!(screen.opacity, 0.75);
     assert_eq!((screen.color.brightness, screen.color.blue), (0.1, -0.2));
     assert_eq!(screen.layers.len(), 3);
+    assert_eq!(screen.guides.input.source, GuideSource::None);
+    assert_eq!(screen.guides.output.source, GuideSource::Image { path: "/Users/vj/Venue/stage.png".into() });
+    assert_eq!((screen.guides.input.opacity, screen.guides.output.opacity), (0.25, 0.4));
 
     let wall = screen.slices().next().unwrap();
     assert!(wall.soft_edge);
