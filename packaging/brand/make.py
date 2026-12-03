@@ -96,8 +96,57 @@ def shift(d, dx, dy):
     return re.sub(r' ?([MLHCQZ]) ?', r'\1', ' '.join(out)).strip()
 
 
+def _segments(sub):
+    """One subpath (absolute M L H C Q) as a start point and (cmd, points) segments."""
+    toks = re.findall(r'[MLHCQ]|-?[\d.]+', sub)
+    segs, cur, i, cmd, start = [], None, 0, None, None
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]; i += 1; continue
+        n = {'M': 2, 'L': 2, 'H': 1, 'C': 6, 'Q': 4}[cmd]
+        v = [float(t) for t in toks[i:i + n]]; i += n
+        if cmd == 'M': start = cur = (v[0], v[1]); cmd = 'L'; continue
+        if cmd == 'H': segs.append(('L', [(v[0], cur[1])]))
+        else: segs.append((cmd, [(v[j], v[j + 1]) for j in range(0, n, 2)]))
+        cur = segs[-1][1][-1]
+    return start, segs
+
+
+def _area(start, segs):
+    pts = [start] + [s[1][-1] for s in segs]
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+
+
+def _emit(start, segs):
+    f = lambda q: f'{q[0]:g} {q[1]:g}'
+    return 'M' + f(start) + ''.join(c + ' '.join(f(q) for q in pts) for c, pts in segs) + 'Z'
+
+
+def _reverse(start, segs):
+    ends = [start] + [s[1][-1] for s in segs]
+    out = []
+    for (c, pts), prev in zip(reversed(segs), reversed(ends[:-1])):
+        out.append((c, list(reversed(pts[:-1])) + [prev]))
+    return ends[-1], out
+
+
+def nonzero(d):
+    """Winds every hole against its outline, so the counters of o, p and e stay
+    open whatever fill rule the renderer uses."""
+    subs = [x for x in re.split(r'Z', d) if x.strip()]
+    parsed = [_segments(x) for x in subs]
+    sign = _area(*parsed[0]) > 0
+    out = _emit(*parsed[0])
+    for st, sg in parsed[1:]:
+        if (_area(st, sg) > 0) == sign:
+            st, sg = _reverse(st, sg)
+        out += _emit(st, sg)
+    return out
+
+
 def letters(dx=0, dy=0, **k):
-    return [shift(p, dx, dy) for p in OPEN] + [shift(v_glyph(**k), dx, dy), shift(J, j_shift(**k) + dx, dy)]
+    raw = [shift(p, dx, dy) for p in OPEN] + [shift(v_glyph(**k), dx, dy), shift(J, j_shift(**k) + dx, dy)]
+    return [nonzero(d) for d in raw]
 
 
 # ---- mark -----------------------------------------------------------------
