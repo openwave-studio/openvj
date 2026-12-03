@@ -17,8 +17,8 @@
 use std::path::Path;
 
 use openvj_core::{
-    ColorTrim, Contour, DeviceKind, Mask, OutputDevice, OutputSetup, Point, PointMode, Quad, Screen, ScreenLayer,
-    SegmentKind, Slice, SliceShape, Warp, rect_quad,
+    ColorTrim, Contour, DeviceKind, GuideSource, Mask, OutputDevice, OutputSetup, Point, PointMode, Quad, Screen,
+    ScreenLayer, SegmentKind, Slice, SliceShape, Warp, rect_quad,
 };
 use roxmltree::{Document, Node};
 
@@ -116,6 +116,7 @@ fn screen(node: Node, notes: &mut Vec<String>) -> Screen {
         color: color(node),
         device,
         layers: Vec::new(),
+        guides: Default::default(),
         name,
     };
     if let DeviceKind::Other(kind) = &screen.device.kind {
@@ -128,10 +129,24 @@ fn screen(node: Node, notes: &mut Vec<String>) -> Screen {
             other => notes.push(format!("Screen \"{}\": layer type <{other}> skipped", screen.name)),
         }
     }
-    let guides = child(node, "guides").into_iter().flat_map(|g| children(g, "ScreenGuide"));
-    if guides.flat_map(|g| g.descendants()).any(|n| n.has_tag_name("ParamPixels") && n.attribute("fileName").is_some())
-    {
-        notes.push(format!("Screen \"{}\": output guide image not imported", screen.name));
+    for g in child(node, "guides").into_iter().flat_map(|g| children(g, "ScreenGuide")) {
+        // Type 0 is Input Selection's guide, type 1 Output Transformation's.
+        let slot = match g.attribute("type") {
+            Some("0") => &mut screen.guides.input,
+            Some("1") => &mut screen.guides.output,
+            _ => continue,
+        };
+        if let Some(o) = param_f32(g, "Opacity") {
+            slot.opacity = o.clamp(0.0, 1.0);
+        }
+        let file = g
+            .descendants()
+            .find(|n| n.has_tag_name("ParamPixels") && n.attribute("name") == Some("Image"))
+            .and_then(|n| n.attribute("fileName"))
+            .filter(|f| !f.trim().is_empty());
+        if let Some(f) = file {
+            slot.source = GuideSource::Image { path: f.to_owned() };
+        }
     }
     screen
 }

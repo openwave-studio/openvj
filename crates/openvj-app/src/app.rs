@@ -364,6 +364,8 @@ pub struct App {
     pub mapping_window_open: bool,
     /// The mapping window needs redrawing (outlines, handles, corner table).
     mapping_view_dirty: bool,
+    /// The mapping window's guide picture (see mapping_ui.rs).
+    guide: mapping_ui::GuidePicture,
 
     frames: u32,
     fps_since: Instant,
@@ -429,6 +431,7 @@ impl App {
             mapping_ui: slint::Weak::default(),
             mapping_window_open: false,
             mapping_view_dirty: true,
+            guide: Default::default(),
             tab_request: None,
             browser_entries: browser::list(&browser_dir),
             browser_dir,
@@ -952,6 +955,9 @@ impl App {
             }
             now - *input.idle_since.get_or_insert(now) < LIVE_LINGER
         });
+        // The mapping window's camera guide.
+        let guide = self.guide_camera();
+        wanted.extend(guide.clone());
         let (w, h) = (self.comp.width, self.comp.height);
         for source in wanted {
             if !self.live.contains_key(&source) && self.live_retry.get(&source).is_none_or(|t| now >= *t) {
@@ -962,6 +968,7 @@ impl App {
         }
 
         let mut failed = Vec::new();
+        let mut guide_frame = None;
         for (source, input) in &self.live {
             let ids = clips.get(source).map(Vec::as_slice).unwrap_or_default();
             let status = input.stream.status();
@@ -995,11 +1002,17 @@ impl App {
                 for id in ids {
                     self.engine.set_media_frame(*id, frame.width, frame.height, &frame.rgba);
                 }
+                if guide.as_ref() == Some(source) {
+                    guide_frame = Some(frame);
+                }
             }
         }
         for source in failed {
             self.live.remove(&source);
             self.live_retry.insert(source, now + LIVE_RETRY);
+        }
+        if let Some(frame) = guide_frame {
+            self.guide_camera_frame(frame);
         }
 
         if now - self.syphon_polled >= SYPHON_POLL {

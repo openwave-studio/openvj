@@ -116,6 +116,7 @@ impl OutputSetup {
             opacity: 1.0,
             color: ColorTrim::default(),
             layers: vec![ScreenLayer::Slice(slice)],
+            guides: Guides::default(),
         };
         Self { composition_size: [width, height], screens: vec![screen], ..Self::default() }
     }
@@ -211,6 +212,45 @@ pub struct Screen {
     pub color: ColorTrim,
     /// Drawn in order, so later layers draw over earlier ones.
     pub layers: Vec<ScreenLayer>,
+    /// Pictures to line slices up against in the mapping window, as Resolume's Screen Guides.
+    #[serde(default)]
+    pub guides: Guides,
+}
+
+/// A screen's two guides, one per stage of the mapping window, as Resolume stores them
+/// (`<ScreenGuide type="0">` for Input Selection, `type="1"` for Output Transformation).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guides {
+    pub input: Guide,
+    pub output: Guide,
+}
+
+/// A picture drawn over a mapping stage's canvas at `opacity`. Only the mapping window shows it,
+/// never the output.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guide {
+    pub source: GuideSource,
+    pub opacity: f32,
+}
+
+impl Default for Guide {
+    fn default() -> Self {
+        Self { source: GuideSource::None, opacity: 0.25 }
+    }
+}
+
+/// What a guide shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GuideSource {
+    #[default]
+    None,
+    /// An image file (Resolume's guide `Image`).
+    Image { path: String },
+    /// A live camera, found as live inputs find theirs (openVJ only).
+    Camera { name: String, id: String },
 }
 
 impl Screen {
@@ -1139,6 +1179,21 @@ mod tests {
         assert_eq!(setup.screens[0].size(), [1920, 1080]);
         setup.rescale_inputs(3840, 2160);
         assert_eq!(setup.screens[0].slices().next().unwrap().input[2], [3840.0, 2160.0]);
+        let json = serde_json::to_string(&setup).unwrap();
+        assert_eq!(serde_json::from_str::<OutputSetup>(&json).unwrap(), setup);
+    }
+
+    #[test]
+    fn guides_default_and_round_trip() {
+        let mut setup = OutputSetup::passthrough(1920, 1080);
+        // Files saved before guides existed load with empty guides at Resolume's 25%.
+        let mut json: serde_json::Value = serde_json::to_value(&setup).unwrap();
+        json["screens"][0].as_object_mut().unwrap().remove("guides");
+        let old: OutputSetup = serde_json::from_value(json).unwrap();
+        assert_eq!(old.screens[0].guides.output, Guide { source: GuideSource::None, opacity: 0.25 });
+        setup.screens[0].guides.output.source = GuideSource::Camera { name: "FaceTime".into(), id: "1".into() };
+        setup.screens[0].guides.input =
+            Guide { source: GuideSource::Image { path: "/stage.jpg".into() }, opacity: 0.4 };
         let json = serde_json::to_string(&setup).unwrap();
         assert_eq!(serde_json::from_str::<OutputSetup>(&json).unwrap(), setup);
     }
