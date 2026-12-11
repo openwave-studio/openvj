@@ -534,8 +534,7 @@ impl App {
         lib.set_kind_names(ModelRc::new(VecModel::from(kinds)));
         ui.set_inputs(ModelRc::from(self.inputs_model.clone()));
         ui.set_files(ModelRc::from(self.files_model.clone()));
-        let modes: Vec<SharedString> = BlendMode::ALL.iter().map(|m| m.name().into()).collect();
-        ui.set_blend_modes(ModelRc::new(VecModel::from(modes)));
+        ui.set_blend_modes(ModelRc::new(VecModel::from(blend_menu())));
         let headings: Vec<SharedString> = BlendMode::ALL.iter().map(|m| m.menu_heading().into()).collect();
         ui.global::<BlendHeadings>().set_list(ModelRc::new(VecModel::from(headings)));
         ui.set_comp_params(ModelRc::from(self.comp_params.clone()));
@@ -1577,7 +1576,7 @@ impl App {
                 name: layer.name.as_str().into(),
                 opacity: layer.opacity,
                 live_opacity: layer.opacity_value(&self.inputs),
-                blend: layer.blend.shader_id() as i32,
+                blend: blend_row(layer.blend),
                 bypass: layer.bypass,
                 solo: layer.solo,
                 selected: li == self.selected_layer,
@@ -1594,7 +1593,7 @@ impl App {
         update_model(&self.layers_model, rows);
 
         if let Some(layer) = self.comp.layers.get(self.selected_layer) {
-            ui.set_layer_blend_value(layer.blend.shader_id() as i32);
+            ui.set_layer_blend_value(blend_row(layer.blend));
         }
         ui.set_master(self.comp.master);
         ui.set_bpm(self.comp.bpm);
@@ -1678,7 +1677,7 @@ impl App {
         if let Some(layer) = layer {
             ui.set_layer_title(format!("{} of {}", self.selected_layer + 1, self.comp.layers.len()).into());
             ui.set_layer_name(layer.name.as_str().into());
-            ui.set_layer_blend_value(layer.blend.shader_id() as i32);
+            ui.set_layer_blend_value(blend_row(layer.blend));
             ui.set_layer_side(match layer.crossfade {
                 CrossfadeSide::None => SharedString::default(),
                 side => side.label().into(),
@@ -1696,7 +1695,7 @@ impl App {
             ui.set_group_name(group.name.as_str().into());
             let n = self.comp.group_members(g).len();
             ui.set_group_title(format!("{n} layer{}", plural(n)).into());
-            ui.set_group_blend_value(group.blend.shader_id() as i32);
+            ui.set_group_blend_value(blend_row(group.blend));
             ui.set_group_bypass(group.bypass);
             ui.set_group_solo(group.solo);
         } else if ui.get_props_tab() == 3 {
@@ -4151,6 +4150,17 @@ impl EffectModels {
     }
 }
 
+/// The blend-mode menu's rows: every mode's name, in [`BlendMode::ALL`] order.
+fn blend_menu() -> Vec<SharedString> {
+    BlendMode::ALL.iter().map(|m| m.name().into()).collect()
+}
+
+/// The row of [`blend_menu`] that shows `mode`: what a blend picker labels and highlights.
+/// This is the menu index, not [`BlendMode::shader_id`], which follows a different order.
+fn blend_row(mode: BlendMode) -> i32 {
+    mode.index() as i32
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -4685,7 +4695,7 @@ impl App {
                 .cloned();
             ui.set_overlay_has_thumb(thumb.is_some());
             ui.set_overlay_thumb(thumb.unwrap_or_default());
-            ui.set_overlay_blend(BlendMode::ALL.iter().position(|m| *m == o.blend).unwrap_or(0) as i32);
+            ui.set_overlay_blend(blend_row(o.blend));
             ui.set_overlay_play_mode(o.clip.play_mode.index() as i32);
             ui.set_overlay_has_length(o.clip.length().is_some() && matches!(o.clip.source, ClipSource::Video { .. }));
         }
@@ -5393,4 +5403,22 @@ fn osc_target(text: &str) -> Option<std::net::SocketAddr> {
         return Some(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
     }
     text.to_socket_addrs().ok()?.find(std::net::SocketAddr::is_ipv4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Picking a row stores `BlendMode::from_index(row)`; the pickers then show `blend_row` of the
+    /// stored mode. Both must land on the row that was picked, labelled with that mode's name.
+    #[test]
+    fn a_picked_blend_mode_shows_its_own_name() {
+        let menu = blend_menu();
+        for (row, name) in menu.iter().enumerate() {
+            let mode = BlendMode::from_index(row);
+            assert_eq!(blend_row(mode), row as i32, "{mode:?}");
+            assert_eq!(name, mode.name(), "{mode:?}");
+        }
+        assert_eq!(menu.len(), BlendMode::ALL.len());
+    }
 }
