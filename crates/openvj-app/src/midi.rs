@@ -68,3 +68,71 @@ fn connect(index: usize, slot: usize, tx: Sender<Incoming>) -> Result<(String, M
         .map_err(|e| format!("{name}: {e}"))?;
     Ok((name, conn))
 }
+
+/// MIDI outputs for feedback: one per controller that is also an input, so lights, LED
+/// rings and motor faders can show openVJ's state.
+pub struct MidiOuts {
+    conns: Vec<Out>,
+}
+
+struct Out {
+    /// The name of the input port this output belongs to.
+    input: String,
+    conn: midir::MidiOutputConnection,
+    /// What each control was last sent, so only changes go out.
+    sent: std::collections::HashMap<openvj_core::MidiControl, u8>,
+}
+
+impl MidiOuts {
+    /// Opens the output of every controller in `inputs` (matched by name, since a
+    /// controller's input and output ports share it). Outputs that fail to open are skipped.
+    pub fn open_for(inputs: &[String]) -> Self {
+        let mut conns = Vec::new();
+        let Ok(probe) = midir::MidiOutput::new(CLIENT) else { return Self { conns } };
+        let names: Vec<String> = probe.ports().iter().filter_map(|p| probe.port_name(p).ok()).collect();
+        for input in inputs {
+            let Some(index) = names.iter().position(|n| openvj_core::same_device(n, input)) else { continue };
+            let Ok(out) = midir::MidiOutput::new(CLIENT) else { continue };
+            let Some(port) = out.ports().into_iter().nth(index) else { continue };
+            match out.connect(&port, "openvj-out") {
+                Ok(conn) => conns.push(Out { input: input.clone(), conn, sent: Default::default() }),
+                Err(e) => eprintln!("midi out {input}: {e}"),
+            }
+        }
+        Self { conns }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.conns.is_empty()
+    }
+
+    /// Sends each controller the messages `wanted(input port name)` returns that differ
+    /// from what it was last sent.
+    pub fn send_changes(&mut self, mut wanted: impl FnMut(&str) -> Vec<openvj_core::midi_out::Feedback>) {
+        for out in &mut self.conns {
+            for f in wanted(&out.input) {
+                if out.sent.get(&f.control) == Some(&f.value) {
+                    continue;
+                }
+                if out.conn.send(&f.bytes()).is_ok() {
+                    out.sent.insert(f.control, f.value);
+                }
+            }
+        }
+    }
+
+    /// Forgets what a control on `input` was sent, so it is sent again: the controller
+    /// may have changed its own light when the control was pressed.
+    pub fn touched(&mut self, input: &str, control: openvj_core::MidiControl) {
+        for out in self.conns.iter_mut().filter(|o| o.input == input) {
+            out.sent.remove(&control);
+        }
+    }
+
+    /// Sends everything again (after the mappings were replaced).
+    pub fn resend(&mut self) {
+        for out in &mut self.conns {
+            out.sent.clear();
+        }
+    }
+}

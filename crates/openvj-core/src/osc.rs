@@ -19,9 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    BPM_RANGE, Composition, Effect, EffectRef, LayerRef, MidiAction, MidiBehaviour, MidiInput, MidiMap, MidiTarget,
-};
+use crate::{Composition, Effect, EffectRef, LayerRef, MidiAction, MidiBehaviour, MidiInput, MidiMap, MidiTarget};
 
 /// An OSC address learned onto a control in map mode, such as TouchOSC's `/1/fader1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -244,36 +242,7 @@ fn effect_base(effect: EffectRef, comp: &Composition) -> Option<(String, &Effect
 /// A target's current value as Resolume sends it: 0–1 for faders, 1 or 0 for switches and
 /// for whether a clip is playing.
 pub fn current_value(target: MidiTarget, comp: &Composition, selected: usize) -> Option<f32> {
-    let layer = |r: LayerRef| {
-        comp.layers.get(match r {
-            LayerRef::Index(l) => l,
-            LayerRef::Selected => selected,
-        })
-    };
-    let flag = |b: bool| if b { 1.0 } else { 0.0 };
-    let effect = |e: EffectRef| -> Option<&Effect> {
-        match e.layer {
-            None => comp.effects.get(e.index),
-            Some(l) => layer(l)?.effects.get(e.index),
-        }
-    };
-    Some(match target {
-        MidiTarget::Master => comp.master,
-        MidiTarget::Crossfader => comp.crossfader.position,
-        MidiTarget::Tempo => ((comp.bpm - BPM_RANGE.0) / (BPM_RANGE.1 - BPM_RANGE.0)).clamp(0.0, 1.0),
-        MidiTarget::LayerOpacity { layer: l } => layer(l)?.opacity,
-        MidiTarget::LayerBypass { layer: l } => flag(layer(l)?.bypass),
-        MidiTarget::LayerSolo { layer: l } => flag(layer(l)?.solo),
-        MidiTarget::ClipLaunch { layer: l, column } => flag(comp.layers.get(l)?.playing_column() == Some(column)),
-        MidiTarget::EffectParam { effect: e, param } => {
-            let fx = effect(e)?;
-            let key = fx.ty()?.channels.get(param)?.key.clone();
-            fx.param(&key)?.value
-        }
-        MidiTarget::EffectMix { effect: e } => effect(e)?.mix.value,
-        MidiTarget::EffectBypass { effect: e } => flag(!effect(e)?.enabled),
-        _ => return None,
-    })
+    crate::midi::target_value(target, comp, selected)
 }
 
 /// Every target openVJ reports over OSC output, for the composition as it is: master,
@@ -338,7 +307,7 @@ mod tests {
         apply(&mut c, "/composition/layers/1/bypassed", Some(1.0));
         assert!(c.layers[0].bypass);
         apply(&mut c, "/composition/tempocontroller/tempo", Some(0.0));
-        assert_eq!(c.bpm, BPM_RANGE.0);
+        assert_eq!(c.bpm, crate::BPM_RANGE.0);
         // Layer 3 doesn't exist; layer 0 isn't a Resolume number.
         let action = resolume_action("/composition/layers/3/video/opacity", Some(1.0), &c).unwrap();
         assert_eq!(apply_midi(&mut c, action, 1.0, 0), MidiEffect::Ignored);

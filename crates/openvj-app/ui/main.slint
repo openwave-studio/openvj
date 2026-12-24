@@ -1260,7 +1260,7 @@ component MidiMapBar inherits Rectangle {
         padding-bottom: 6px;
         spacing: 8px;
         Text {
-            text: "MIDI MAP";
+            text: MidiLearn.keys ? "KEYBOARD MAP" : "MIDI MAP";
             color: Theme.accent;
             font-size: Theme.font-small;
             font-weight: 800;
@@ -1307,7 +1307,13 @@ component MidiMapBar inherits Rectangle {
         FlatButton {
             text: "Done";
             primary: true;
-            clicked => { MidiLearn.toggle(); }
+            clicked => {
+                if (MidiLearn.keys) {
+                    MidiLearn.toggle-keys();
+                } else {
+                    MidiLearn.toggle();
+                }
+            }
         }
     }
 }
@@ -1424,6 +1430,7 @@ export component MainWindow inherits Window {
     in property <string> group-title;
     in property <int> group-blend-value;
     in property <bool> group-bypass;
+    in property <int> group-index;
     in property <bool> group-solo;
     in property <[ParamData]> group-params;
     in property <[EffectData]> group-effects;
@@ -1485,6 +1492,7 @@ export component MainWindow inherits Window {
     callback midi-toggle();
     callback midi-import();
     callback midi-clear();
+    callback midi-twister();
 
     callback input-clicked(int);
     callback input-double-clicked(int);
@@ -1662,17 +1670,32 @@ export component MainWindow inherits Window {
                 MidiLearn.toggle();
                 return accept;
             }
+            if ((e.modifiers.control || e.modifiers.meta) && (e.text == "k" || e.text == "K")) {
+                MidiLearn.toggle-keys();
+                return accept;
+            }
             if (MidiLearn.on && (e.text == Key.Delete || e.text == Key.Backspace)) {
                 MidiLearn.forget();
                 return accept;
             }
             if (MidiLearn.on && e.text == Key.Escape) {
-                MidiLearn.toggle();
+                if (MidiLearn.keys) {
+                    MidiLearn.toggle-keys();
+                } else {
+                    MidiLearn.toggle();
+                }
+                return accept;
+            }
+            if (!e.modifiers.control && !e.modifiers.meta && !root.settings-open && MidiLearn.key-down(e.text, e.repeat)) {
                 return accept;
             }
             if (root.key(e.text)) {
                 return accept;
             }
+            return reject;
+        }
+        key-released(e) => {
+            MidiLearn.key-up(e.text);
             return reject;
         }
 
@@ -1960,6 +1983,7 @@ export component MainWindow inherits Window {
                     group-title: root.group-title;
                     group-blend-value: root.group-blend-value;
                     group-bypass: root.group-bypass;
+                    group-index: root.group-index;
                     group-solo: root.group-solo;
                     group-params: root.group-params;
                     group-effects: root.group-effects;
@@ -1995,6 +2019,7 @@ export component MainWindow inherits Window {
                     midi-toggle => { root.midi-toggle(); }
                     midi-import => { root.midi-import(); }
                     midi-clear => { root.midi-clear(); }
+                    midi-twister => { root.midi-twister(); }
                     layer-blend(l, b) => { root.layer-blend(l, b); }
                     layer-renamed(t) => { root.layer-renamed(t); }
                     layer-clear(l) => { root.layer-clear(l); }
