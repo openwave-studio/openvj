@@ -1,14 +1,16 @@
 [package]
 name = "openvj-audio"
-description = "openVJ audio analysis: input capture and FFT band levels for audio-reactive parameters"
+description = "openVJ audio: input capture and FFT band levels for audio-reactive parameters, and clip sound output"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["input"]
+default = ["input", "output"]
 # Live capture from an input device via cpal. Without it only the analyser is built.
 input = ["dep:cpal"]
+# Clip sound through an output device via cpal.
+output = ["dep:cpal"]
 
 [dependencies]
 anyhow.workspace = true

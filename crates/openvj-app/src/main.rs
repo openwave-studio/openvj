@@ -2,6 +2,7 @@
 
 mod app;
 mod browser;
+mod clip_sound;
 mod discover;
 mod finder_drop;
 mod library;
@@ -448,6 +449,8 @@ fn main() -> Result<()> {
     on!(on_effect_move, |a, s: i32, i: i32, d: i32| a.effect_move(s, i.max(0) as usize, d));
     on!(on_audio_toggle, |a| a.audio_toggle());
     on!(on_audio_pick, |a, i: i32| a.audio_pick(i.max(0) as usize));
+    on!(on_sound_toggle, |a| a.sound_toggle());
+    on!(on_sound_pick, |a, i: i32| a.sound_pick(i.max(0) as usize));
     on!(on_link_toggle, |a| a.link_toggle());
     on!(on_opendj_toggle, |a| a.opendj_toggle());
     on!(on_osc_in_toggle, |a| a.osc_in_toggle());

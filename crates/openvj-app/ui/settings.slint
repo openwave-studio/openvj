@@ -250,6 +250,13 @@ export component SettingsOverlay inherits Rectangle {
     in property <int> audio-device-index;
     in property <string> audio-status;
     in property <[ParamData]> audio-params;
+    // Clip sound output.
+    in property <bool> sound-on;
+    in property <[string]> sound-devices;
+    in property <int> sound-device-index;
+    in property <string> sound-status;
+    callback sound-toggle();
+    callback sound-pick(int);
     // Tempo.
     in property <bool> link-available;
     in property <bool> link-on;
@@ -299,7 +306,7 @@ export component SettingsOverlay inherits Rectangle {
 
     // Page names, and the words a search finds each page by.
     property <[{name: string, words: string}]> pages: [
-        { name: "Audio", words: "audio input device microphone line analyser fft bands gain smoothing" },
+        { name: "Audio", words: "audio input device microphone line analyser fft bands gain smoothing output speakers headphones clip sound volume" },
         { name: "Tempo", words: "tempo bpm ableton link sync tap beat opendj osc phrase drop track key control touchosc remote resolume port" },
         { name: "Output", words: "output window fullscreen screen projector display syphon share apps mapping advanced slices masks warp resolume test card" },
         { name: "Media", words: "media folder files browser relink missing shadertoy api key import" },
@@ -465,6 +472,29 @@ export component SettingsOverlay inherits Rectangle {
                             for p in root.audio-params: ModParam {
                                 data: p;
                                 set(i, v) => { root.param-set(Scope.comp, 0, i, v); }
+                            }
+                            Rectangle { height: 14px; }
+                            PrefHeading { text: "OUTPUT"; }
+                            Rectangle { height: 6px; }
+                            PrefRow {
+                                title: "Clip sound";
+                                detail: "Play the sound of video clips. Set volumes on clips, layers and the composition.";
+                                Switch {
+                                    on: root.sound-on;
+                                    toggled => { root.sound-toggle(); }
+                                }
+                            }
+                            PrefRow {
+                                title: "Output device";
+                                detail: root.sound-status;
+                                BlendPicker {
+                                    width: 260px;
+                                    height: 26px;
+                                    menu-width: 260px;
+                                    modes: root.sound-devices.length > 0 ? root.sound-devices : ["No output devices"];
+                                    current: max(0, root.sound-device-index);
+                                    picked(i) => { root.sound-pick(i); }
+                                }
                             }
                         }
 
