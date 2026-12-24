@@ -15,7 +15,7 @@ pub fn playlists_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Beats in a bar (openVJ counts 4/4).
-const BEATS_PER_BAR: f64 = 4.0;
+pub(crate) const BEATS_PER_BAR: f64 = 4.0;
 
 /// The least a "Song" preset plays, in beats (16 bars), so a breakdown doesn't end it.
 pub const SONG_MIN_BEATS: f64 = 16.0 * BEATS_PER_BAR;
