@@ -161,6 +161,12 @@ export struct LibSideRow {
 /// in app.rs); in map mode it is outlined and shows its note or CC.
 export global MidiLearn {
     in property <bool> on;
+    // Keyboard map mode (Cmd/Ctrl+K): tags show keys, and pressed keys are learned.
+    in property <bool> keys;
+    callback toggle-keys();
+    // A key went down (no Cmd/Ctrl); true if a key mapping or keyboard map mode used it.
+    callback key-down(string, bool) -> bool;
+    callback key-up(string);
     // The id of the control picked for learning, or "".
     in property <string> selected;
     // Bumped by Rust whenever the mappings change, so labels refresh.

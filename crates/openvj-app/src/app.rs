@@ -13,11 +13,11 @@ use std::time::Instant;
 use openvj_audio::{Analyzer, AudioInput};
 use openvj_core::milkdrop::milk_library;
 use openvj_core::{
-    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipSource, ClipTransition, ClockMessage,
-    Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef, MACRO_COUNT,
-    MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs, ModSource,
-    Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo, TransitionStyle,
-    TriggerStyle, apply_midi, library, move_effect,
+    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource, ClipTransition,
+    ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef,
+    MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs,
+    ModSource, Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo,
+    TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
 };
 use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
@@ -86,8 +86,8 @@ const DURATION_INDEX: usize = SPEED_INDEX + 2;
 /// Index of the crossfader row in the composition scope (after master, gain and release).
 const CROSSFADER_INDEX: usize = 3;
 const MAX_DURATION: f32 = 60.0;
-const MAX_SPEED: f32 = 4.0;
-const MAX_TRANSITION: f32 = 4.0;
+const MAX_SPEED: f32 = openvj_core::MAX_CLIP_SPEED;
+const MAX_TRANSITION: f32 = openvj_core::MAX_TRANSITION;
 const MAX_RELEASE: f32 = 1.0;
 const RATE_LABELS: [&str; MOD_RATES.len()] = ["¼", "½", "1", "2", "4", "8", "16", "32", "64"];
 /// Codes sent with `param-mod-tempo` besides a rate index; must match `ModNames` in state.slint.
@@ -243,8 +243,15 @@ pub struct App {
     /// The last message received, for checking a controller is talking to openVJ.
     midi_last: String,
     midi_dirty: bool,
-    /// MIDI map mode (Cmd/Ctrl+M) and the id of the control picked in it.
+    /// Outputs of the connected controllers, for lights and LED rings.
+    midi_out: Option<midi::MidiOuts>,
+    feedback_at: f64,
+    /// Mapped keys held down, so key repeat doesn't re-trigger them.
+    held_keys: HashSet<String>,
+    /// MIDI map mode (Cmd/Ctrl+M) and the id of the control picked in it. `learn_keys` is
+    /// keyboard map mode (Cmd/Ctrl+K), which learns computer keys instead.
     learn_on: bool,
+    learn_keys: bool,
     learn_id: String,
     /// Bumped when mappings change, so the UI's labels refresh.
     learn_rev: i32,
@@ -412,7 +419,11 @@ impl App {
             midi_status: "Off".into(),
             midi_last: String::new(),
             midi_dirty: true,
+            midi_out: None,
+            feedback_at: 0.0,
+            held_keys: HashSet::new(),
             learn_on: false,
+            learn_keys: false,
             learn_id: String::new(),
             learn_rev: 0,
             clock_dirty: true,
@@ -599,6 +610,11 @@ impl App {
         self.comp = comp;
         self.file = file;
         self.history.clear();
+        self.held_keys.clear();
+        if let Some(out) = &mut self.midi_out {
+            out.resend();
+        }
+        self.auto_twister();
         self.resolume_refs = None;
         self.midi_dirty = true;
         self.selected = None;
@@ -1077,6 +1093,7 @@ impl App {
         self.update_videos(now, beat);
         self.update_live(now);
         self.update_midi(now);
+        self.update_feedback(now);
         self.update_osc(now);
         self.update_opendj(ui);
         self.inputs = self.update_audio(beat, dt);
@@ -1707,6 +1724,7 @@ impl App {
             ui.set_group_blend_value(group.blend.shader_id() as i32);
             ui.set_group_bypass(group.bypass);
             ui.set_group_solo(group.solo);
+            ui.set_group_index(g as i32);
         } else if ui.get_props_tab() == 3 {
             ui.set_props_tab(1);
         }
@@ -2378,6 +2396,7 @@ impl App {
 
     pub fn midi_toggle(&mut self) {
         if self.midi.take().is_some() {
+            self.midi_out = None;
             self.midi_status = "Off".into();
             self.midi_dirty = true;
         } else {
@@ -2400,7 +2419,58 @@ impl App {
         };
         self.midi_scan_at = self.now();
         self.midi = Some(ports);
+        self.midi_out = Some(midi::MidiOuts::open_for(&self.midi_port_list));
         self.midi_dirty = true;
+        self.auto_twister();
+    }
+
+    /// Loads the built-in MIDI Fighter Twister mapping when a Twister is connected and the
+    /// composition has none for it.
+    fn auto_twister(&mut self) {
+        if self.midi.is_none() || openvj_core::midi_out::has_twister_mappings(&self.comp.midi) {
+            return;
+        }
+        let Some(port) = self.midi_port_list.iter().find(|p| openvj_core::midi_out::is_twister(p)).cloned() else {
+            return;
+        };
+        openvj_core::midi_out::load_twister(&mut self.comp.midi, &port);
+        self.learn_rev += 1;
+        self.midi_dirty = true;
+        self.set_status("MIDI Fighter Twister connected: loaded its openVJ mapping (4 banks)");
+    }
+
+    /// Composition tab > MIDI > Load Twister mapping: the built-in mapping, for the Twister
+    /// that is connected (or the usual port name when none is).
+    pub fn midi_twister(&mut self) {
+        let port = self
+            .midi_port_list
+            .iter()
+            .find(|p| openvj_core::midi_out::is_twister(p))
+            .cloned()
+            .unwrap_or_else(|| openvj_core::midi_out::TWISTER_NAME.to_owned());
+        self.history.begin(&self.comp);
+        let n = openvj_core::midi_out::load_twister(&mut self.comp.midi, &port);
+        self.history.end(&self.comp);
+        self.learn_rev += 1;
+        self.midi_dirty = true;
+        if let Some(out) = &mut self.midi_out {
+            out.resend();
+        }
+        self.set_status(format!("Loaded the MIDI Fighter Twister mapping ({n} mappings)"));
+    }
+
+    /// Sends controllers what changed since the last frame (lights, LED rings, faders).
+    fn update_feedback(&mut self, now: f64) {
+        if now - self.feedback_at < 0.03 {
+            return;
+        }
+        self.feedback_at = now;
+        let Some(out) = &mut self.midi_out else { return };
+        if out.is_empty() || self.comp.midi.mappings.is_empty() {
+            return;
+        }
+        let (map, comp, selected, connected) = (&self.comp.midi, &self.comp, self.selected_layer, &self.midi_port_list);
+        out.send_changes(|port| openvj_core::midi_out::feedback(map, comp, selected, port, connected));
     }
 
     /// Applies incoming MIDI to the composition. Runs once per frame.
@@ -2428,6 +2498,9 @@ impl App {
                 continue;
             }
             let Some(msg) = MidiMessage::parse(&bytes) else { continue };
+            if let Some(out) = &mut self.midi_out {
+                out.touched(&port, msg.control());
+            }
             if self.learn_on {
                 self.learn_message(msg, &port);
                 continue;
@@ -2697,17 +2770,80 @@ impl App {
     // ---------------------------------------------------------------- MIDI map mode
 
     pub fn learn_toggle(&mut self) {
-        self.learn_on = !self.learn_on;
+        self.set_learn(!(self.learn_on && !self.learn_keys), false);
+    }
+
+    /// Cmd/Ctrl+K: keyboard map mode, like Resolume's Edit Keyboard.
+    pub fn learn_toggle_keys(&mut self) {
+        self.set_learn(!(self.learn_on && self.learn_keys), true);
+    }
+
+    fn set_learn(&mut self, on: bool, keys: bool) {
+        self.learn_on = on;
+        self.learn_keys = on && keys;
         self.learn_id.clear();
+        self.learn_rev += 1;
         self.midi_dirty = true;
-        if self.learn_on && self.midi.is_none() {
+        if on && !keys && self.midi.is_none() {
             self.open_midi();
         }
-        self.set_status(if self.learn_on {
-            "MIDI map mode: click a control, then move a knob or press a pad. Esc or Cmd/Ctrl+M to finish."
-        } else {
-            "MIDI map mode off"
+        self.set_status(match (on, keys) {
+            (true, false) => {
+                "MIDI map mode: click a control, then move a knob or press a pad. Esc or Cmd/Ctrl+M to finish."
+            }
+            (true, true) => "Keyboard map mode: click a control, then press a key. Esc or Cmd/Ctrl+K to finish.",
+            (false, false) => "MIDI map mode off",
+            (false, true) => "Keyboard map mode off",
         });
+    }
+
+    /// A key went down with no text field focused and no Cmd/Ctrl held. In keyboard map
+    /// mode it maps itself to the picked control; otherwise a mapped key fires its targets.
+    /// Returns true if the key was used (so it doesn't also search the library).
+    pub fn key_down(&mut self, key: &str, repeat: bool) -> bool {
+        if !openvj_core::is_mappable_key(key) {
+            return false;
+        }
+        if self.learn_on && self.learn_keys {
+            let Some(target) = self.learn_target(&self.learn_id.clone()) else { return true };
+            if self.comp.midi.key_mapping_for(target).is_some_and(|m| m.key == key) {
+                return true;
+            }
+            self.history.begin(&self.comp);
+            self.comp.midi.learn_key(key, target);
+            self.history.end(&self.comp);
+            self.learn_rev += 1;
+            self.midi_dirty = true;
+            let what = describe_target(&self.comp, target);
+            self.set_status(format!("Mapped key {} to {what}", openvj_core::key_label(key)));
+            return true;
+        }
+        if self.learn_on || !self.comp.midi.has_key(key) {
+            return false;
+        }
+        if repeat || !self.held_keys.insert(key.to_owned()) {
+            return true;
+        }
+        let now = self.now();
+        self.midi_last = format!("Key {}", openvj_core::key_label(key));
+        self.midi_dirty = true;
+        for action in self.comp.midi.handle_key(key, true) {
+            self.apply_control(action, now);
+        }
+        true
+    }
+
+    pub fn key_up(&mut self, key: &str) {
+        let lower = key.to_lowercase();
+        let before = self.held_keys.len();
+        self.held_keys.retain(|k| k.to_lowercase() != lower);
+        if self.held_keys.len() == before || self.learn_on {
+            return;
+        }
+        let now = self.now();
+        for action in self.comp.midi.handle_key(key, false) {
+            self.apply_control(action, now);
+        }
     }
 
     pub fn learn_pick(&mut self, id: &str) {
@@ -2741,7 +2877,8 @@ impl App {
 
     pub fn learn_forget(&mut self) {
         let Some(target) = self.learn_target(&self.learn_id.clone()) else { return };
-        if self.comp.midi.forget(target) {
+        let removed = if self.learn_keys { self.comp.midi.forget_key(target) } else { self.comp.midi.forget(target) };
+        if removed {
             self.learn_rev += 1;
             self.midi_dirty = true;
             self.set_status(format!("Removed the mapping of {}", describe_target(&self.comp, target)));
@@ -2753,7 +2890,10 @@ impl App {
             [MidiBehaviour::Fader, MidiBehaviour::Toggle, MidiBehaviour::Press, MidiBehaviour::Hold];
         let Some(target) = self.learn_target(&self.learn_id.clone()) else { return };
         let Some(&b) = ALL.get(i.max(0) as usize) else { return };
-        if let Some(m) = self.comp.midi.mapping_for_mut(target) {
+        if self.learn_keys {
+            let Some(m) = self.comp.midi.key_mapping_for_mut(target) else { return };
+            m.behaviour = b;
+        } else if let Some(m) = self.comp.midi.mapping_for_mut(target) {
             m.behaviour = b;
         } else if let Some(m) = self.comp.midi.osc_mapping_for_mut(target) {
             m.behaviour = b;
@@ -2766,7 +2906,10 @@ impl App {
     pub fn learn_range(&mut self, min: f32, max: f32) {
         let Some(target) = self.learn_target(&self.learn_id.clone()) else { return };
         let range = (min.clamp(0.0, 1.0), max.clamp(0.0, 1.0));
-        if let Some(m) = self.comp.midi.mapping_for_mut(target) {
+        if self.learn_keys {
+            let Some(m) = self.comp.midi.key_mapping_for_mut(target) else { return };
+            (m.min, m.max) = range;
+        } else if let Some(m) = self.comp.midi.mapping_for_mut(target) {
             (m.min, m.max) = range;
         } else if let Some(m) = self.comp.midi.osc_mapping_for_mut(target) {
             (m.min, m.max) = range;
@@ -2790,6 +2933,7 @@ impl App {
                 | MidiTarget::LayerClear { layer: LayerRef::Index(l) } => l < n_layers,
                 MidiTarget::ClipLaunch { layer, column } => self.comp.clip(layer, column).is_some(),
                 MidiTarget::ColumnLaunch { column } => column < self.comp.columns.len(),
+                MidiTarget::GroupBypass { group } | MidiTarget::GroupSolo { group } => group < self.comp.groups.len(),
                 _ => true,
             };
             return ok.then_some(t);
@@ -2815,12 +2959,75 @@ impl App {
                 },
             })
         };
+        // Clip rows are learned for the selected clip's slot, as in Resolume.
+        let clip = || {
+            let (l, c) = self.selected?;
+            self.comp.clip(l, c).map(|clip| (ClipRef::Slot { layer: l, column: c }, clip))
+        };
+        let group = || self.comp.layers.get(layer?)?.group.filter(|&g| g < self.comp.groups.len());
+        let fx_index = |n: usize| usize::try_from(owner).ok().filter(|&i| i < n);
+        let channel = |fx: &Effect| -> Option<usize> {
+            let i: usize = index.parse().ok()?;
+            (i < fx.ty()?.channels.len()).then_some(i)
+        };
         match (scope, index) {
             (scope::COMP, "0") => Some(MidiTarget::Master),
             (scope::COMP, i) if i == CROSSFADER_INDEX.to_string() => Some(MidiTarget::Crossfader),
             (scope::LAYER, "0") => Some(MidiTarget::LayerOpacity { layer: LayerRef::Index(layer?) }),
+            (scope::LAYER, "1") => Some(MidiTarget::LayerTransition { layer: LayerRef::Index(layer?) }),
             (scope::COMP_FX, _) => effect_target(effect(None)?),
             (scope::LAYER_FX, _) => effect_target(effect(Some(layer?))?),
+            (scope::LAYER_TF, _) => {
+                let l = layer?;
+                Some(MidiTarget::LayerTransform {
+                    layer: LayerRef::Index(l),
+                    param: channel(&self.comp.layers[l].transform)?,
+                })
+            }
+            (scope::CLIP, i) => {
+                let (r, c) = clip()?;
+                let i: usize = i.parse().ok()?;
+                match i {
+                    SPEED_INDEX => Some(MidiTarget::ClipSpeed { clip: r }),
+                    i if i >= ISF_PARAM_BASE => {
+                        let ClipSource::Isf { generator } = &c.source else { return None };
+                        let p = i - ISF_PARAM_BASE;
+                        (p < generator.ty()?.channels.len()).then_some(MidiTarget::ClipParam { clip: r, param: p })
+                    }
+                    i if i < openvj_core::PARAM_COUNT && c.source.is_generator() => {
+                        Some(MidiTarget::ClipParam { clip: r, param: i })
+                    }
+                    _ => None,
+                }
+            }
+            (scope::CLIP_TF, _) => {
+                let (r, c) = clip()?;
+                Some(MidiTarget::ClipTransform { clip: r, param: channel(&c.transform)? })
+            }
+            (scope::CLIP_FX, i) => {
+                let (r, c) = clip()?;
+                let e = fx_index(c.effects.len())?;
+                Some(match i {
+                    "bypass" => MidiTarget::ClipEffectBypass { clip: r, effect: e },
+                    i => match i.parse::<usize>().ok()? {
+                        MIX_INDEX => MidiTarget::ClipEffectMix { clip: r, effect: e },
+                        _ => MidiTarget::ClipEffectParam { clip: r, effect: e, param: channel(&c.effects[e])? },
+                    },
+                })
+            }
+            (scope::GROUP, "0") => Some(MidiTarget::GroupOpacity { group: group()? }),
+            (scope::GROUP_FX, i) => {
+                let g = group()?;
+                let chain = &self.comp.groups[g].effects;
+                let e = fx_index(chain.len())?;
+                Some(match i {
+                    "bypass" => MidiTarget::GroupEffectBypass { group: g, effect: e },
+                    i => match i.parse::<usize>().ok()? {
+                        MIX_INDEX => MidiTarget::GroupEffectMix { group: g, effect: e },
+                        _ => MidiTarget::GroupEffectParam { group: g, effect: e, param: channel(&chain[e])? },
+                    },
+                })
+            }
             _ => None,
         }
     }
@@ -2828,6 +3035,9 @@ impl App {
     /// The note or CC mapped to a map-mode control, shortened for its tag ("CC 21").
     pub fn learn_label(&self, id: &str) -> String {
         let Some(target) = self.learn_target(id) else { return String::new() };
+        if self.learn_keys {
+            return self.comp.midi.key_mapping_for(target).map(|m| openvj_core::key_label(&m.key)).unwrap_or_default();
+        }
         let Some(m) = self.comp.midi.mapping_for(target) else {
             return if self.comp.midi.osc_mapping_for(target).is_some() { "OSC".into() } else { String::new() };
         };
@@ -2842,6 +3052,11 @@ impl App {
     fn sync_learn(&self, ui: &MainWindow) {
         let g = ui.global::<MidiLearn>();
         g.set_on(self.learn_on);
+        g.set_keys(self.learn_keys);
+        if self.learn_keys {
+            self.sync_learn_keys(ui);
+            return;
+        }
         g.set_selected(self.learn_id.as_str().into());
         g.set_revision(self.learn_rev);
         let target = self.learn_target(&self.learn_id);
@@ -2875,6 +3090,34 @@ impl App {
             g.set_behaviour(behaviour as i32);
             g.set_min(min);
             g.set_max(max);
+        }
+    }
+
+    /// The map bar in keyboard map mode.
+    fn sync_learn_keys(&self, ui: &MainWindow) {
+        let g = ui.global::<MidiLearn>();
+        g.set_selected(self.learn_id.as_str().into());
+        g.set_revision(self.learn_rev);
+        let target = self.learn_target(&self.learn_id);
+        let mapping = target.and_then(|t| self.comp.midi.key_mapping_for(t));
+        let detail = match (target, mapping) {
+            (None, _) => "Click a control, then press a key.".to_owned(),
+            (Some(t), None) => format!("{}: press a key to map it.", describe_target(&self.comp, t)),
+            (Some(t), Some(m)) => format!(
+                "{} ← key {}. Press another key to re-map it.",
+                describe_target(&self.comp, t),
+                openvj_core::key_label(&m.key)
+            ),
+        };
+        g.set_detail(detail.into());
+        g.set_has_mapping(mapping.is_some());
+        let shaped = target.is_some_and(|t| t.is_ranged() || t.is_switch());
+        g.set_has_behaviour(mapping.is_some() && shaped);
+        g.set_ranged(target.is_some_and(|t| t.is_ranged()));
+        if let Some(m) = mapping {
+            g.set_behaviour(m.behaviour as i32);
+            g.set_min(m.min);
+            g.set_max(m.max);
         }
     }
 
@@ -4202,6 +4445,25 @@ fn describe_target(comp: &Composition, target: MidiTarget) -> String {
         let fx = chain.and_then(|c| c.get(e.index));
         (fx, format!("{} on {owner}", fx.map_or("Effect".to_owned(), |f| f.name().to_owned())))
     };
+    let group_name =
+        |g: usize| comp.groups.get(g).map(|x| x.name.clone()).unwrap_or_else(|| format!("Group {}", g + 1));
+    let fx_name = |fx: Option<&Effect>| fx.map_or("Effect".to_owned(), |f| f.name());
+    let channel_label = |fx: Option<&Effect>, i: usize| {
+        fx.and_then(|f| f.ty())
+            .and_then(|t| t.channels.get(i).map(|c| c.label.clone()))
+            .unwrap_or_else(|| format!("Parameter {}", i + 1))
+    };
+    let clip_of = |c: ClipRef| match c {
+        ClipRef::Slot { layer, column } => comp.clip(layer, column),
+        ClipRef::Playing { .. } => None,
+    };
+    let clip_name = |c: ClipRef| match c {
+        ClipRef::Slot { layer: l, column } => {
+            let name = comp.clip(l, column).map(|c| c.name.clone()).unwrap_or_default();
+            format!("{name} ({}, column {})", layer_name(l), column + 1)
+        }
+        ClipRef::Playing { layer: r } => format!("the clip playing on {}", layer(r)),
+    };
     match target {
         MidiTarget::Master => "Master".into(),
         MidiTarget::Crossfader => "Crossfader".into(),
@@ -4222,6 +4484,46 @@ fn describe_target(comp: &Composition, target: MidiTarget) -> String {
         }
         MidiTarget::EffectMix { effect: e } => format!("Mix of {}", effect(e).1),
         MidiTarget::EffectBypass { effect: e } => format!("Bypass {}", effect(e).1),
+        MidiTarget::LayerTransition { layer: r } => format!("{} transition", layer(r)),
+        MidiTarget::LayerTransform { layer: r, param } => {
+            format!("{} of {}'s Transform", channel_label(comp.layers.first().map(|l| &l.transform), param), layer(r))
+        }
+        MidiTarget::GroupOpacity { group } => format!("{} opacity", group_name(group)),
+        MidiTarget::GroupBypass { group } => format!("{} bypass", group_name(group)),
+        MidiTarget::GroupSolo { group } => format!("{} solo", group_name(group)),
+        MidiTarget::GroupEffectParam { group, effect: e, param } => {
+            let fx = comp.groups.get(group).and_then(|g| g.effects.get(e));
+            format!("{} of {} on {}", channel_label(fx, param), fx_name(fx), group_name(group))
+        }
+        MidiTarget::GroupEffectMix { group, effect: e } => {
+            format!(
+                "Mix of {} on {}",
+                fx_name(comp.groups.get(group).and_then(|g| g.effects.get(e))),
+                group_name(group)
+            )
+        }
+        MidiTarget::GroupEffectBypass { group, effect: e } => {
+            format!(
+                "Bypass {} on {}",
+                fx_name(comp.groups.get(group).and_then(|g| g.effects.get(e))),
+                group_name(group)
+            )
+        }
+        MidiTarget::ClipSpeed { clip: c } => format!("Speed of {}", clip_name(c)),
+        MidiTarget::ClipParam { clip: c, param } => format!("Parameter {} of {}", param + 1, clip_name(c)),
+        MidiTarget::ClipTransform { clip: c, param } => {
+            format!("{} of {}'s Transform", channel_label(clip_of(c).map(|c| &c.transform), param), clip_name(c))
+        }
+        MidiTarget::ClipEffectParam { clip: c, effect: e, param } => {
+            let fx = clip_of(c).and_then(|c| c.effects.get(e));
+            format!("{} of {} on {}", channel_label(fx, param), fx_name(fx), clip_name(c))
+        }
+        MidiTarget::ClipEffectMix { clip: c, effect: e } => {
+            format!("Mix of {} on {}", fx_name(clip_of(c).and_then(|c| c.effects.get(e))), clip_name(c))
+        }
+        MidiTarget::ClipEffectBypass { clip: c, effect: e } => {
+            format!("Bypass {} on {}", fx_name(clip_of(c).and_then(|c| c.effects.get(e))), clip_name(c))
+        }
         other => format!("{other:?}"),
     }
 }

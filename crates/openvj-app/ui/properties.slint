@@ -141,6 +141,7 @@ component EffectChain inherits Rectangle {
                 for fx in root.transform: EffectCard {
                     data: fx;
                     fixed: true;
+                    midi-prefix: "p:" + root.transform-scope + ":0:";
                     toggle => { root.effect-toggle(root.transform-scope, 0); }
                     set(p, v) => { root.param-set(root.transform-scope, 0, p, v); }
                     mod-source(p, s) => { root.param-mod(root.transform-scope, 0, p, s); }
@@ -254,6 +255,7 @@ export component PropertiesPanel inherits Rectangle {
     in property <string> group-title;
     in property <int> group-blend-value;
     in property <bool> group-bypass;
+    in property <int> group-index;
     in property <bool> group-solo;
     in property <[ParamData]> group-params;
     in property <[EffectData]> group-effects;
@@ -300,6 +302,7 @@ export component PropertiesPanel inherits Rectangle {
     callback midi-toggle();
     callback midi-import();
     callback midi-clear();
+    callback midi-twister();
     callback layer-blend(int, int);
     callback layer-renamed(string);
     callback layer-clear(int);
@@ -473,6 +476,10 @@ export component PropertiesPanel inherits Rectangle {
                         FlatButton {
                             text: "Import Resolume preset…";
                             clicked => { root.midi-import(); }
+                        }
+                        FlatButton {
+                            text: "Load Twister mapping";
+                            clicked => { root.midi-twister(); }
                         }
                         FlatButton {
                             text: "Clear";
@@ -757,6 +764,7 @@ export component PropertiesPanel inherits Rectangle {
                     }
                     for p in root.clip-params: ModParam {
                         data: p;
+                        midi-prefix: "p:" + Scope.clip + ":0:";
                         set(i, v) => { root.param-set(Scope.clip, 0, i, v); }
                         mod-source(i, s) => { root.param-mod(Scope.clip, 0, i, s); }
                         mod-amount(i, a) => { root.param-mod-amount(Scope.clip, 0, i, a); }
@@ -803,6 +811,7 @@ export component PropertiesPanel inherits Rectangle {
                 }
                 for p in root.group-params: ModParam {
                     data: p;
+                    midi-prefix: "p:" + Scope.group + ":-1:";
                     set(i, v) => { root.param-set(Scope.group, -1, i, v); }
                     mod-source(i, s) => { root.param-mod(Scope.group, -1, i, s); }
                     mod-amount(i, a) => { root.param-mod-amount(Scope.group, -1, i, a); }
@@ -824,11 +833,13 @@ export component PropertiesPanel inherits Rectangle {
                     FlatButton {
                         text: "Bypass";
                         active: root.group-bypass;
+                        midi-id: "gbypass:" + root.group-index;
                         clicked => { root.group-bypass-toggled(); }
                     }
                     FlatButton {
                         text: "Solo";
                         active: root.group-solo;
+                        midi-id: "gsolo:" + root.group-index;
                         clicked => { root.group-solo-toggled(); }
                     }
                     FlatButton {
