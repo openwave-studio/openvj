@@ -272,6 +272,11 @@ export component PropertiesPanel inherits Rectangle {
     in property <[EffectData]> clip-transform;
     in property <[string]> play-modes;
     in property <int> clip-play-mode;
+    in property <[string]> transition-styles;
+    in property <[string]> transition-lengths;
+    in property <int> clip-transition;
+    in property <int> clip-transition-length;
+    in property <bool> clip-transition-has-length;
     in property <[string]> autopilot-modes;
     // Layer Router clips: the inputs to choose from, and the current one (-1 for other clips).
     in property <[string]> router-inputs;
@@ -304,6 +309,8 @@ export component PropertiesPanel inherits Rectangle {
     callback clip-to-playlist();
     callback clip-restart();
     callback clip-play-mode-picked(int);
+    callback clip-transition-picked(int);
+    callback clip-transition-length-picked(int);
     callback clip-autopilot-picked(int);
     callback clip-router-input-picked(int);
     callback clip-trigger-picked(int);
@@ -666,6 +673,25 @@ export component PropertiesPanel inherits Rectangle {
                         modes: root.play-modes;
                         current: root.clip-play-mode;
                         picked(i) => { root.clip-play-mode-picked(i); }
+                    }
+                }
+                // Resolume 7.25's individual clip transition: how this clip comes in.
+                LabelledRow {
+                    label: "Transition";
+                    BlendPicker {
+                        height: 22px;
+                        modes: root.transition-styles;
+                        current: root.clip-transition;
+                        picked(i) => { root.clip-transition-picked(i); }
+                    }
+                }
+                if root.clip-transition-has-length: LabelledRow {
+                    label: "Length";
+                    BlendPicker {
+                        height: 22px;
+                        modes: root.transition-lengths;
+                        current: root.clip-transition-length;
+                        picked(i) => { root.clip-transition-length-picked(i); }
                     }
                 }
                 // Resolume's clip Autopilot: what to launch when this clip finishes a pass.

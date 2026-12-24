@@ -1433,6 +1433,11 @@ export component MainWindow inherits Window {
     in property <float> live-crossfader;
     in property <[string]> play-modes;
     in property <int> clip-play-mode;
+    in property <[string]> transition-styles;
+    in property <[string]> transition-lengths;
+    in property <int> clip-transition;
+    in property <int> clip-transition-length;
+    in property <bool> clip-transition-has-length;
     in property <[string]> autopilot-modes;
     in property <[string]> router-inputs;
     in property <int> clip-router-input: -1;
@@ -1510,6 +1515,8 @@ export component MainWindow inherits Window {
     callback clip-restart();
     callback layer-renamed(string);
     callback clip-play-mode-picked(int);
+    callback clip-transition-picked(int);
+    callback clip-transition-length-picked(int);
     callback clip-autopilot-picked(int);
     callback clip-router-input-picked(int);
     callback clip-trigger-picked(int);
@@ -1967,6 +1974,11 @@ export component MainWindow inherits Window {
                     crossfade-curve: root.crossfade-curve;
                     play-modes: root.play-modes;
                     clip-play-mode: root.clip-play-mode;
+                    transition-styles: root.transition-styles;
+                    transition-lengths: root.transition-lengths;
+                    clip-transition: root.clip-transition;
+                    clip-transition-length: root.clip-transition-length;
+                    clip-transition-has-length: root.clip-transition-has-length;
                     autopilot-modes: root.autopilot-modes;
                     router-inputs: root.router-inputs;
                     clip-router-input: root.clip-router-input;
@@ -2004,6 +2016,8 @@ export component MainWindow inherits Window {
                     clip-to-playlist => { root.clip-to-playlist(); }
                     clip-restart => { root.clip-restart(); }
                     clip-play-mode-picked(i) => { root.clip-play-mode-picked(i); }
+                    clip-transition-picked(i) => { root.clip-transition-picked(i); }
+                    clip-transition-length-picked(i) => { root.clip-transition-length-picked(i); }
                     clip-autopilot-picked(i) => { root.clip-autopilot-picked(i); }
                     clip-router-input-picked(i) => { root.clip-router-input-picked(i); }
                     clip-trigger-picked(i) => { root.clip-trigger-picked(i); }

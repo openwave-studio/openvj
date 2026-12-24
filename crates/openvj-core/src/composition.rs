@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::playback::position;
 use crate::{
     Autopilot, ClipTime, DEFAULT_CLIP_SECS, Effect, GeneratorKind, MidiMap, ModInputs, Modulation, PARAM_COUNT,
-    PlayMode, TriggerStyle,
+    PlayMode, Span, TransitionStyle, TriggerStyle,
 };
 
 /// File extensions treated as still images.
@@ -384,6 +384,9 @@ pub struct Clip {
     /// How launching the clip behaves.
     #[serde(default, skip_serializing_if = "is_default")]
     pub trigger: TriggerStyle,
+    /// How the clip comes in when launched: the layer's transition or its own.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub transition: ClipTransition,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -439,6 +442,7 @@ impl Clip {
             macros: Vec::new(),
             autopilot: Autopilot::Off,
             trigger: TriggerStyle::Normal,
+            transition: ClipTransition::Layer,
         }
     }
 
@@ -621,13 +625,127 @@ impl Playing {
     }
 }
 
-/// A crossfade in progress on a layer. `from == None` fades in from nothing,
+/// A transition in progress on a layer. `from == None` fades in from nothing,
 /// and a layer with `active == None` fades out to nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fade {
     pub from: Option<Playing>,
     pub started_at: f64,
+    /// Beat (tempo clock) the transition started on, for lengths in bars.
+    pub started_beat: f64,
+    /// Length in seconds, or in beats when `in_beats`.
     pub duration: f64,
+    pub in_beats: bool,
+    pub style: TransitionStyle,
+}
+
+impl Fade {
+    /// A crossfade over `secs` seconds, starting at `now` / `beat`.
+    pub fn crossfade(from: Option<Playing>, now: f64, beat: f64, secs: f64) -> Self {
+        Self {
+            from,
+            started_at: now,
+            started_beat: beat,
+            duration: secs,
+            in_beats: false,
+            style: TransitionStyle::Crossfade,
+        }
+    }
+
+    /// How far the transition has got, 0 at the start and 1 at the end or later.
+    pub fn progress(&self, now: f64, beat: f64) -> f32 {
+        let done = if self.in_beats { beat - self.started_beat } else { now - self.started_at };
+        if self.duration <= 0.0 { 1.0 } else { (done / self.duration).clamp(0.0, 1.0) as f32 }
+    }
+}
+
+/// How a clip comes in when it is launched: with its layer's transition, or its own
+/// (Resolume 7.25's individual clip transitions).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipTransition {
+    /// The layer's transition.
+    #[default]
+    Layer,
+    Own {
+        style: TransitionStyle,
+        length: Span,
+    },
+}
+
+impl ClipTransition {
+    /// The choices in the Clip tab's Transition picker.
+    pub const STYLE_NAMES: [&'static str; 4] = ["Layer", "Cut", "Crossfade", "Fade out, then in"];
+    /// The choices in the Clip tab's Length picker.
+    pub const LENGTHS: [Span; 10] = [
+        Span::Seconds(0.5),
+        Span::Seconds(1.0),
+        Span::Seconds(2.0),
+        Span::Seconds(4.0),
+        Span::Seconds(8.0),
+        Span::Bars(0.25),
+        Span::Bars(0.5),
+        Span::Bars(1.0),
+        Span::Bars(2.0),
+        Span::Bars(4.0),
+    ];
+    /// The length a clip gets when it first picks a style with one.
+    pub const DEFAULT_LENGTH: Span = Span::Seconds(2.0);
+
+    /// Index into [`Self::STYLE_NAMES`].
+    pub fn style_index(self) -> usize {
+        match self {
+            Self::Layer => 0,
+            Self::Own { style: TransitionStyle::Cut, .. } => 1,
+            Self::Own { style: TransitionStyle::Crossfade, .. } => 2,
+            Self::Own { style: TransitionStyle::FadeThroughBlack, .. } => 3,
+        }
+    }
+
+    /// The same transition with style `index` from [`Self::STYLE_NAMES`], keeping its length.
+    pub fn with_style(self, index: usize) -> Self {
+        let length = self.length().unwrap_or(Self::DEFAULT_LENGTH);
+        let style = match index {
+            1 => TransitionStyle::Cut,
+            2 => TransitionStyle::Crossfade,
+            3 => TransitionStyle::FadeThroughBlack,
+            _ => return Self::Layer,
+        };
+        Self::Own { style, length }
+    }
+
+    pub fn length(self) -> Option<Span> {
+        match self {
+            Self::Layer => None,
+            Self::Own { length, .. } => Some(length),
+        }
+    }
+
+    /// The same transition with a new length (a clip on Layer stays on Layer).
+    pub fn with_length(self, length: Span) -> Self {
+        match self {
+            Self::Layer => Self::Layer,
+            Self::Own { style, .. } => Self::Own { style, length },
+        }
+    }
+
+    /// Whether the Length picker means anything for this transition.
+    pub fn has_length(self) -> bool {
+        matches!(self, Self::Own { style, .. } if style != TransitionStyle::Cut)
+    }
+}
+
+/// Label for a transition length, e.g. "2 s" or "1/4 bar".
+pub fn length_label(span: Span) -> String {
+    let trim = |v: f32| if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v}") };
+    match span {
+        Span::Seconds(s) => format!("{} s", trim(s)),
+        Span::Bars(0.25) => "1/4 bar".into(),
+        Span::Bars(0.5) => "1/2 bar".into(),
+        Span::Bars(1.0) => "1 bar".into(),
+        Span::Bars(b) => format!("{} bars", trim(b)),
+        Span::Song => "Song".into(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -683,8 +801,14 @@ pub struct LayerFrame<'a> {
     pub launch_beats: (f64, f64),
     /// Opacity of the incoming and outgoing clips from their launch (Piano velocity).
     pub gains: (f32, f32),
-    /// Crossfade position: 0 = all outgoing, 1 = all incoming.
+    /// Transition progress: 0 at the start, 1 when done (or when nothing is fading).
     pub mix: f32,
+    /// Opacity of the outgoing and incoming clips from the transition's style at `mix`.
+    /// For a crossfade this is `(1 - mix, mix)`.
+    pub weights: (f32, f32),
+    /// Whether the two clips are mixed together (a crossfade) rather than each drawn on
+    /// its own with its weight.
+    pub crossfade: bool,
 }
 
 impl Layer {
@@ -733,17 +857,32 @@ impl Layer {
     }
 
     fn launch(&mut self, clip_id: ClipId, now: f64, beat: f64) {
-        self.launch_playing(Playing::new(clip_id, now, beat), now);
+        self.launch_playing(Playing::new(clip_id, now, beat), now, beat);
     }
 
-    fn launch_playing(&mut self, next: Playing, now: f64) {
+    /// The transition `clip_id` comes in with: its own, or else the layer's crossfade.
+    /// `None` is a cut.
+    fn transition_into(&self, clip_id: ClipId, now: f64, beat: f64) -> Option<Fade> {
+        let own = self.clip_by_id(clip_id).map_or(ClipTransition::Layer, |c| c.transition);
+        let fade = match own {
+            ClipTransition::Layer => Fade::crossfade(self.active, now, beat, self.transition_secs as f64),
+            ClipTransition::Own { style: TransitionStyle::Cut, .. } => return None,
+            ClipTransition::Own { style, length } => {
+                let (duration, in_beats) = match length {
+                    Span::Bars(b) => (b as f64 * crate::playlist::BEATS_PER_BAR, true),
+                    Span::Seconds(s) => (s as f64, false),
+                    Span::Song => (0.0, false),
+                };
+                Fade { from: self.active, started_at: now, started_beat: beat, duration, in_beats, style }
+            }
+        };
+        (fade.duration > 0.0).then_some(fade)
+    }
+
+    fn launch_playing(&mut self, next: Playing, now: f64, beat: f64) {
         let clip_id = next.clip_id;
         let retrigger = self.active.is_some_and(|p| p.clip_id == clip_id);
-        if self.transition_secs > 0.0 && !retrigger {
-            self.fade = Some(Fade { from: self.active, started_at: now, duration: self.transition_secs as f64 });
-        } else {
-            self.fade = None;
-        }
+        self.fade = if retrigger { None } else { self.transition_into(clip_id, now, beat) };
         self.active = Some(next);
     }
 
@@ -752,7 +891,7 @@ impl Layer {
             return;
         }
         if self.transition_secs > 0.0 {
-            self.fade = Some(Fade { from: self.active, started_at: now, duration: self.transition_secs as f64 });
+            self.fade = Some(Fade::crossfade(self.active, now, 0.0, self.transition_secs as f64));
         } else {
             self.fade = None;
         }
@@ -762,7 +901,7 @@ impl Layer {
     /// Ends finished fades, clears the layer when a play-once-and-clear clip ends, and lets
     /// go of held clips that are no longer on screen.
     fn tick(&mut self, now: f64, beat: f64) {
-        if self.fade.is_some_and(|f| now - f.started_at >= f.duration) {
+        if self.fade.is_some_and(|f| f.progress(now, beat) >= 1.0) {
             self.fade = None;
         }
         if self.autopilot(now, beat) {
@@ -801,7 +940,7 @@ impl Layer {
             _ => beat,
         };
         let Some(next) = self.clips[col].as_ref().map(|c| c.id) else { return false };
-        self.launch_playing(Playing { started_beat, ..Playing::new(next, now, beat) }, now);
+        self.launch_playing(Playing { started_beat, ..Playing::new(next, now, beat) }, now, beat);
         true
     }
 
@@ -813,13 +952,12 @@ impl Layer {
     /// What to draw at `now` (seconds) and `beat` (tempo clock), or `None` if the layer is empty.
     pub fn frame(&self, now: f64, beat: f64) -> Option<LayerFrame<'_>> {
         let incoming = self.active.and_then(|p| self.local_time(p, now, beat));
-        let (outgoing, mix) = match self.fade {
-            Some(f) => {
-                let t = ((now - f.started_at) / f.duration).clamp(0.0, 1.0) as f32;
-                (f.from.and_then(|p| self.local_time(p, now, beat)), t)
-            }
-            None => (None, 1.0),
+        let (outgoing, mix, style) = match self.fade {
+            Some(f) => (f.from.and_then(|p| self.local_time(p, now, beat)), f.progress(now, beat), f.style),
+            None => (None, 1.0, TransitionStyle::Crossfade),
         };
+        let weights = style.weights(mix);
+        let crossfade = style == TransitionStyle::Crossfade;
         if incoming.is_none() && outgoing.is_none() {
             return None;
         }
@@ -828,7 +966,7 @@ impl Layer {
             self.fade.and_then(|f| f.from).map_or(0.0, |p| p.started_beat),
         );
         let gains = (self.active.map_or(1.0, |p| p.gain), self.fade.and_then(|f| f.from).map_or(1.0, |p| p.gain));
-        Some(LayerFrame { incoming, outgoing, launch_beats, gains, mix })
+        Some(LayerFrame { incoming, outgoing, launch_beats, gains, mix, weights, crossfade })
     }
 }
 
@@ -1304,7 +1442,7 @@ impl Composition {
         match style {
             TriggerStyle::Toggle if playing => l.clear(now),
             TriggerStyle::Piano => {
-                l.launch_playing(Playing { gain: velocity.clamp(0.0, 1.0), ..Playing::new(id, now, beat) }, now)
+                l.launch_playing(Playing { gain: velocity.clamp(0.0, 1.0), ..Playing::new(id, now, beat) }, now, beat)
             }
             _ => l.launch(id, now, beat),
         }
@@ -1582,6 +1720,79 @@ mod tests {
         let f = c.layers[0].frame(12.5, 0.0).unwrap();
         assert!(f.outgoing.is_none());
         assert_eq!(f.mix, 1.0);
+    }
+
+    #[test]
+    fn clip_transition_overrides_the_layer() {
+        let mut c = Composition::new(640, 360, 1, 3);
+        c.set_clip(0, 0, generator(GeneratorKind::Plasma));
+        c.set_clip(0, 1, generator(GeneratorKind::Rings));
+        c.set_clip(0, 2, generator(GeneratorKind::Plasma));
+        c.layers[0].transition_secs = 1.0;
+        c.clip_mut(0, 1).unwrap().transition =
+            ClipTransition::Own { style: TransitionStyle::Crossfade, length: Span::Seconds(4.0) };
+        c.clip_mut(0, 2).unwrap().transition = ClipTransition::Layer.with_style(1); // Cut
+        c.trigger(0, 0, 0.0);
+        c.tick(5.0, 0.0);
+        c.trigger(0, 1, 10.0);
+        let f = c.layers[0].frame(11.0, 0.0).unwrap();
+        assert!((f.mix - 0.25).abs() < 1e-6, "4 s, not the layer's 1 s");
+        assert!(f.crossfade);
+        assert!((f.weights.0 - 0.75).abs() < 1e-6 && (f.weights.1 - 0.25).abs() < 1e-6);
+        c.trigger(0, 2, 11.0);
+        let f = c.layers[0].frame(11.0, 0.0).unwrap();
+        assert!(f.outgoing.is_none(), "a cut, even mid-fade");
+        // Back to clip 0, on Layer: the layer's 1 s.
+        c.trigger(0, 0, 20.0);
+        assert!((c.layers[0].frame(20.5, 0.0).unwrap().mix - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn clip_transition_in_bars_follows_the_tempo() {
+        let mut c = Composition::new(640, 360, 1, 2);
+        c.set_clip(0, 0, generator(GeneratorKind::Plasma));
+        c.set_clip(0, 1, generator(GeneratorKind::Rings));
+        c.clip_mut(0, 1).unwrap().transition =
+            ClipTransition::Own { style: TransitionStyle::Crossfade, length: Span::Bars(1.0) };
+        c.tick(0.0, 0.0);
+        c.trigger(0, 0, 0.0);
+        c.tick(10.0, 8.0);
+        c.trigger(0, 1, 10.0);
+        // Progress counts beats, whatever the seconds say.
+        let f = c.layers[0].frame(100.0, 10.0).unwrap();
+        assert!((f.mix - 0.5).abs() < 1e-6);
+        c.tick(100.0, 12.0);
+        assert!(c.layers[0].fade.is_none());
+    }
+
+    #[test]
+    fn fade_out_then_in_shows_one_clip_at_a_time() {
+        let mut c = Composition::new(640, 360, 1, 2);
+        c.set_clip(0, 0, generator(GeneratorKind::Plasma));
+        c.set_clip(0, 1, generator(GeneratorKind::Rings));
+        c.clip_mut(0, 1).unwrap().transition = ClipTransition::Layer.with_style(3).with_length(Span::Seconds(2.0));
+        c.trigger(0, 0, 0.0);
+        c.trigger(0, 1, 10.0);
+        let f = c.layers[0].frame(10.5, 0.0).unwrap();
+        assert!(!f.crossfade);
+        assert!((f.weights.0 - 0.5).abs() < 1e-6 && f.weights.1 == 0.0);
+        let f = c.layers[0].frame(11.5, 0.0).unwrap();
+        assert!(f.weights.0 == 0.0 && (f.weights.1 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn clip_transition_saved_only_when_set() {
+        let mut clip = Clip::new(ClipId(1), generator(GeneratorKind::Plasma));
+        let json = serde_json::to_string(&clip).unwrap();
+        assert!(!json.contains("transition"));
+        clip.transition = ClipTransition::Layer.with_style(2);
+        let back: Clip = serde_json::from_str(&serde_json::to_string(&clip).unwrap()).unwrap();
+        assert_eq!(
+            back.transition,
+            ClipTransition::Own { style: TransitionStyle::Crossfade, length: Span::Seconds(2.0) }
+        );
+        assert_eq!(ClipTransition::Layer.with_length(Span::Bars(1.0)), ClipTransition::Layer);
+        assert!(!ClipTransition::Layer.with_style(1).has_length());
     }
 
     #[test]

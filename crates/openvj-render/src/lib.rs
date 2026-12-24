@@ -1389,14 +1389,20 @@ impl Engine {
             // Clip modulation that restarts on launch counts from each clip's own launch.
             let inc_inputs = ModInputs { launch_beat: frame.launch_beats.0, ..*inputs };
             let out_inputs = ModInputs { launch_beat: frame.launch_beats.1, ..*inputs };
-            let (src, opacity) = match (frame.incoming, frame.outgoing) {
+            // A transition that isn't a crossfade shows one clip at a time, each with its weight.
+            let (incoming, outgoing) = match (frame.incoming, frame.outgoing) {
+                (Some(_), Some(_)) if !frame.crossfade && frame.weights.0 <= 0.0 => (frame.incoming, None),
+                (Some(_), Some(_)) if !frame.crossfade => (None, frame.outgoing),
+                pair => pair,
+            };
+            let (src, opacity) = match (incoming, outgoing) {
                 (Some((clip, time)), None) => {
                     self.draw_clip(&mut passes, &t, clip, time, &t.clip_a, now, &inc_inputs, preview, 0);
-                    (&t.clip_a, layer_opacity * frame.mix * frame.gains.0)
+                    (&t.clip_a, layer_opacity * frame.weights.1 * frame.gains.0)
                 }
                 (None, Some((clip, time))) => {
                     self.draw_clip(&mut passes, &t, clip, time, &t.clip_a, now, &out_inputs, preview, 0);
-                    (&t.clip_a, layer_opacity * (1.0 - frame.mix) * frame.gains.1)
+                    (&t.clip_a, layer_opacity * frame.weights.0 * frame.gains.1)
                 }
                 (Some((inc, inc_t)), Some((out, out_t))) => {
                     self.draw_clip(&mut passes, &t, out, out_t, &t.clip_a, now, &out_inputs, preview, 0);

@@ -453,6 +453,8 @@ fn main() -> Result<()> {
     on!(on_clip_restart, |a| a.clip_restart());
     on!(on_layer_renamed, |a, t: slint::SharedString| a.layer_renamed(&t));
     on!(on_clip_play_mode_picked, |a, i: i32| a.clip_play_mode(i.max(0) as usize));
+    on!(on_clip_transition_picked, |a, i: i32| a.clip_transition(i.max(0) as usize));
+    on!(on_clip_transition_length_picked, |a, i: i32| a.clip_transition_length(i.max(0) as usize));
     on!(on_clip_autopilot_picked, |a, i: i32| a.clip_autopilot(i.max(0) as usize));
     on!(on_clip_router_input_picked, |a, i: i32| a.clip_router_input(i.max(0) as usize));
     on!(on_clip_trigger_picked, |a, i: i32| a.clip_trigger(i.max(0) as usize));
