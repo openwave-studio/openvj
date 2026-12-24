@@ -14,6 +14,7 @@ pub mod library;
 mod macros;
 mod midi;
 mod midi_clock;
+pub mod midi_out;
 pub mod milkdrop;
 mod modulation;
 pub mod opendj;

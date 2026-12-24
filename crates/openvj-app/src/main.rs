@@ -356,6 +356,16 @@ fn main() -> Result<()> {
             }};
         }
         learn!(on_toggle, |a| a.learn_toggle());
+        learn!(on_toggle_keys, |a| a.learn_toggle_keys());
+        learn!(on_key_up, |a, key: slint::SharedString| a.key_up(&key));
+        {
+            let (app, w, o) = (app.clone(), w.clone(), o.clone());
+            g.on_key_down(move |key, repeat| {
+                let mut used = false;
+                with_app(&app, &w, &o, |a| used = a.key_down(&key, repeat));
+                used
+            });
+        }
         learn!(on_pick, |a, id: slint::SharedString| a.learn_pick(&id));
         learn!(on_forget, |a| a.learn_forget());
         learn!(on_behaviour_picked, |a, i: i32| a.learn_behaviour(i));
@@ -451,6 +461,7 @@ fn main() -> Result<()> {
     on!(on_syphon_toggle, |a| a.syphon_toggle());
     on!(on_midi_toggle, |a| a.midi_toggle());
     on!(on_midi_clear, |a| a.midi_clear());
+    on!(on_midi_twister, |a| a.midi_twister());
     on!(on_clip_renamed, |a, t: slint::SharedString| a.clip_renamed(&t));
     on!(on_clip_remove, |a| a.clip_remove());
     on!(on_clip_restart, |a| a.clip_restart());
