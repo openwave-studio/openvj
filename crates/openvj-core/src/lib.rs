@@ -7,6 +7,7 @@ mod composition;
 pub mod discover;
 mod effect;
 pub mod effect_folders;
+pub mod effect_preset;
 mod generator;
 pub mod history;
 pub mod isf;

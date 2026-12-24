@@ -15,7 +15,8 @@ import { MilkPack, MilkPackDialog } from "milkpack.slint";
 import { SynthesisLayout, SynthLayer, MediaTile } from "synthesis.slint";
 import { Lib, LibraryPanel, ExpandedLibrary } from "library.slint";
 import { Drag, DragSource } from "drag.slint";
-export { MappingWindow, MapLayer, MapHandle, MapCorner, Lib, Disc, DiscParam, Drag }
+import { FxMenu } from "fx_menu.slint";
+export { MappingWindow, MapLayer, MapHandle, MapCorner, Lib, Disc, DiscParam, Drag, FxMenu }
 
 export { Theme, Scope, BlendHeadings, ModNames, AudioLevels, Shadertoy, MilkPack, MidiLearn, Pl }
 
@@ -1656,6 +1657,11 @@ export component MainWindow inherits Window {
                 } else {
                     root.undo();
                 }
+                return accept;
+            }
+            // Copy, paste and duplicate the selected effect card (fx_menu.slint).
+            if ((e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift && !root.settings-open
+                && FxMenu.key(e.text, FxMenu.selected-scope == Scope.layer-tf || FxMenu.selected-scope == Scope.clip-tf)) {
                 return accept;
             }
             if ((e.modifiers.control || e.modifiers.meta) && (e.text == "m" || e.text == "M")) {

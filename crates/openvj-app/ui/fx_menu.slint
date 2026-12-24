@@ -1,0 +1,254 @@
+// The effect card and chain menus: copy/paste of effects and their settings, duplicate,
+// reset, and effect and chain presets. See openspec/changes/add-effect-presets and
+// src/fx_menu.rs.
+
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+/// The selected effect card and what's on the effect clipboard.
+export global FxMenu {
+    // Selected card: its chain's scope (-1 for none) and its index in the chain.
+    in-out property <int> selected-scope: -1;
+    in-out property <int> selected-index;
+    // Kind of the copied effect when one effect is on the clipboard, else "".
+    in property <string> clip-kind;
+    // How many effects are on the clipboard.
+    in property <int> clip-count;
+
+    // `index` is the card's place in its chain, or -1 for the whole chain. Actions:
+    // "select", "copy", "paste", "paste-settings", "duplicate", "reset".
+    callback action(int /* scope */, int /* index */, string);
+    // Saved preset names for an effect kind, or chain presets for "".
+    callback presets(string) -> [string];
+    callback apply-preset(int, int, string);
+    callback save-preset(int, int, string);
+
+    public function select(scope: int, index: int) {
+        FxMenu.selected-scope = scope;
+        FxMenu.selected-index = index;
+    }
+    public pure function is-selected(scope: int, index: int) -> bool {
+        return FxMenu.selected-scope == scope && FxMenu.selected-index == index;
+    }
+    // Cmd+C / Cmd+V / Cmd+D on the selected card. `fixed` scopes are Transforms, which
+    // only take pasted settings. Returns false when no card is selected.
+    public function key(text: string, fixed: bool) -> bool {
+        if (FxMenu.selected-scope < 0) {
+            return false;
+        }
+        if (text == "c" || text == "C") {
+            FxMenu.action(FxMenu.selected-scope, FxMenu.selected-index, "copy");
+            return true;
+        }
+        if (text == "v" || text == "V") {
+            FxMenu.action(FxMenu.selected-scope, FxMenu.selected-index, fixed ? "paste-settings" : "paste");
+            return true;
+        }
+        if ((text == "d" || text == "D") && !fixed) {
+            FxMenu.action(FxMenu.selected-scope, FxMenu.selected-index, "duplicate");
+            return true;
+        }
+        return false;
+    }
+}
+
+component Item inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 24px;
+    border-radius: Theme.radius-small;
+    background: root.enabled && ta.has-hover ? Theme.chosen : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-faint;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.shortcut;
+            color: Theme.text-faint;
+            font-size: 11px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Heading inherits Text {
+    height: 20px;
+    x: 10px;
+    color: Theme.text-faint;
+    font-size: Theme.font-tiny;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    vertical-alignment: bottom;
+}
+
+component Line inherits Rectangle {
+    height: 7px;
+    Rectangle {
+        y: 3px;
+        height: 1px;
+        background: Theme.separator;
+    }
+}
+
+component Panel inherits Rectangle {
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #000000a0;
+}
+
+/// The `⋯` button of an effect card (`index` ≥ 0) or of a chain (`index` -1), with its menu.
+export component FxMenuButton inherits Rectangle {
+    in property <int> scope;
+    in property <int> index;
+    // The effect's kind (unused for a chain).
+    in property <string> kind;
+    // A Transform card: no paste after, duplicate or presets.
+    in property <bool> fixed;
+    // The chain has effects (for Copy chain and Save chain as preset).
+    in property <bool> has-effects: true;
+    property <bool> chain: root.index < 0;
+    property <[string]> names;
+    property <string> mod: "Cmd+";
+
+    width: 22px;
+    height: 20px;
+    border-radius: Theme.radius-small;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? #1d1d20 : Theme.panel-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    Text {
+        text: "⋯";
+        color: Theme.text-dim;
+        font-size: Theme.font-small;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => {
+            if (!root.chain) {
+                FxMenu.select(root.scope, root.index);
+            }
+            root.names = root.fixed ? [] : FxMenu.presets(root.chain ? "" : root.kind);
+            menu.show();
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.width - 190px;
+        y: root.height;
+        width: 190px;
+        Panel {
+            VerticalLayout {
+                padding: 6px;
+                if root.chain: Item {
+                    text: "Copy chain";
+                    enabled: root.has-effects;
+                    clicked => { FxMenu.action(root.scope, -1, "copy"); }
+                }
+                if root.chain: Item {
+                    text: FxMenu.clip-count > 1 ? "Paste " + FxMenu.clip-count + " effects" : "Paste";
+                    enabled: FxMenu.clip-count > 0;
+                    clicked => { FxMenu.action(root.scope, -1, "paste"); }
+                }
+                if !root.chain: Item {
+                    text: "Copy";
+                    shortcut: root.mod + "C";
+                    clicked => { FxMenu.action(root.scope, root.index, "copy"); }
+                }
+                if !root.chain && !root.fixed: Item {
+                    text: FxMenu.clip-count > 1 ? "Paste " + FxMenu.clip-count + " effects after" : "Paste after";
+                    shortcut: root.mod + "V";
+                    enabled: FxMenu.clip-count > 0;
+                    clicked => { FxMenu.action(root.scope, root.index, "paste"); }
+                }
+                if !root.chain: Item {
+                    text: "Paste settings";
+                    shortcut: root.fixed ? root.mod + "V" : "";
+                    enabled: FxMenu.clip-kind != "" && FxMenu.clip-kind == root.kind;
+                    clicked => { FxMenu.action(root.scope, root.index, "paste-settings"); }
+                }
+                if !root.chain && !root.fixed: Item {
+                    text: "Duplicate";
+                    shortcut: root.mod + "D";
+                    clicked => { FxMenu.action(root.scope, root.index, "duplicate"); }
+                }
+                if !root.chain: Item {
+                    text: "Reset to defaults";
+                    clicked => { FxMenu.action(root.scope, root.index, "reset"); }
+                }
+                if !root.fixed: Line { }
+                if !root.fixed: Heading {
+                    text: root.chain ? "CHAIN PRESETS" : "PRESETS";
+                }
+                if !root.fixed && root.names.length == 0: Text {
+                    x: 10px;
+                    height: 22px;
+                    text: "None saved yet";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                for name in root.names: Item {
+                    text: name;
+                    clicked => { FxMenu.apply-preset(root.scope, root.index, name); }
+                }
+                if !root.fixed: Item {
+                    text: root.chain ? "Save chain as preset…" : "Save preset…";
+                    enabled: !root.chain || root.has-effects;
+                    clicked => { save.show(); }
+                }
+            }
+        }
+    }
+
+    // Asks for the preset's name. Stays open while typing; Enter saves.
+    save := PopupWindow {
+        x: root.width - 220px;
+        y: root.height;
+        width: 220px;
+        close-policy: close-on-click-outside;
+        Panel {
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                Text {
+                    text: root.chain ? "Save the chain as a preset" : "Save as a preset";
+                    color: Theme.text-dim;
+                    font-size: 11px;
+                }
+                field := LineEdit {
+                    placeholder-text: "Preset name";
+                    accepted(text) => {
+                        FxMenu.save-preset(root.scope, root.index, text);
+                        self.text = "";
+                        save.close();
+                    }
+                    init => { self.focus(); }
+                }
+                Text {
+                    text: "Enter saves. The same name replaces that preset.";
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

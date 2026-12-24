@@ -37,6 +37,11 @@ use crate::{
     OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer,
 };
 
+// The effect card and chain menus: copy/paste and presets.
+#[path = "fx_menu.rs"]
+mod fx_menu;
+pub use fx_menu::preset_names as fx_preset_names;
+
 // The output mapping window's side of the app.
 #[path = "mapping_ui.rs"]
 mod mapping_ui;
@@ -266,6 +271,8 @@ pub struct App {
     pub output_open: bool,
     /// Properties tab to switch to on the next sync.
     tab_request: Option<i32>,
+    /// Copied effects and the effect card to select next (src/fx_menu.rs).
+    fx_clipboard: fx_menu::FxClipboard,
 
     browser_dir: PathBuf,
     browser_entries: Vec<Entry>,
@@ -433,6 +440,7 @@ impl App {
             mapping_view_dirty: true,
             guide: Default::default(),
             tab_request: None,
+            fx_clipboard: Default::default(),
             browser_entries: browser::list(&browser_dir),
             browser_dir,
             thumbs: HashMap::new(),
@@ -1216,6 +1224,7 @@ impl App {
             ui.invoke_focus_keys();
         }
         self.sync_params(ui);
+        self.sync_fx_menu(ui);
         if let Some(tab) = self.tab_request.take() {
             ui.set_props_tab(tab);
         }
@@ -3930,12 +3939,15 @@ impl App {
         {
             chain.remove(i);
             self.grid_dirty = true;
+            self.fx_clipboard.deselect();
         }
     }
 
     pub fn effect_move(&mut self, scope: i32, i: usize, delta: i32) {
         if let Some(chain) = self.effects_mut(scope) {
             move_effect(chain, i, delta);
+            let to = (i as i64 + delta as i64).clamp(0, chain.len().saturating_sub(1) as i64);
+            self.fx_clipboard.select_card(scope, to as i32);
         }
     }
 
@@ -4141,6 +4153,7 @@ impl EffectModels {
             let source =
                 fx.ty().map(|t| t.def.source.clone()).filter(|u| u.starts_with("https://")).unwrap_or_default();
             rows.push(EffectData {
+                kind: fx.kind.as_str().into(),
                 name: fx.name().into(),
                 enabled: fx.enabled,
                 source: source.into(),
