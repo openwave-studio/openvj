@@ -1,0 +1,222 @@
+// The Clip tab's timeline for video clips: In/Out points, the playhead and cue points,
+// like the timeline and Cue Points section of Resolume's clip panel.
+
+import { Theme } from "theme.slint";
+import { MidiSpot } from "controls.slint";
+
+/// The selected clip's timeline. Positions are 0..1 through the whole video file.
+export global Timeline {
+    /// The selected clip is a video with a known length.
+    in property <bool> shown;
+    /// The video's length in seconds, for the time labels.
+    in property <float> length;
+    in property <float> in-pos: 0;
+    in property <float> out-pos: 1;
+    /// Where the clip is now, or -1 if it isn't playing.
+    in property <float> playhead: -1;
+    /// One entry per cue point: its position, or -1 if it isn't set.
+    in property <[float]> cues;
+    /// The selected clip's layer, for the cue buttons' MIDI map ids.
+    in property <int> layer;
+
+    /// Drag the In and Out points (both 0..1 through the file).
+    callback range(float, float);
+    /// Drag the playhead.
+    callback scrub(float);
+    callback cue-set(int);
+    callback cue-jump(int);
+    callback cue-clear(int);
+
+    pure public function clock(pos: float) -> string {
+        let secs = max(0, pos * root.length);
+        let m = floor(secs / 60);
+        let s = secs - m * 60;
+        (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + round(s * 10) / 10
+    }
+}
+
+/// One cue button: the small left part sets the cue, the main part jumps to it,
+/// and right-click clears it.
+component CueButton inherits Rectangle {
+    in property <int> index;
+    in property <bool> set;
+
+    height: 22px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.set ? Theme.accent : Theme.border;
+    background: jump.pressed ? Theme.pressed : root.set ? Theme.accent.with-alpha(0.14) : jump.has-hover ? #1d1d20 : Theme.panel-2;
+
+    // Set: the narrow strip on the left, as in Resolume.
+    Rectangle {
+        x: 0;
+        width: 8px;
+        border-radius: Theme.radius;
+        background: setter.pressed ? Theme.accent : setter.has-hover ? Theme.accent.with-alpha(0.45) : Theme.accent.with-alpha(0.2);
+        setter := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Timeline.cue-set(root.index); }
+        }
+    }
+    Text {
+        x: 8px;
+        width: parent.width - 8px;
+        text: root.index + 1;
+        color: root.set ? Theme.accent : Theme.text-dim;
+        font-size: Theme.font-body;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    jump := TouchArea {
+        x: 8px;
+        width: parent.width - 8px;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Timeline.cue-clear(root.index);
+            }
+        }
+        clicked => { Timeline.cue-jump(root.index); }
+    }
+    MidiSpot {
+        midi-id: "cue:" + Timeline.layer + ":" + root.index;
+    }
+}
+
+export component ClipTimeline inherits VerticalLayout {
+    spacing: 4px;
+
+    bar := Rectangle {
+        height: 26px;
+        border-radius: Theme.radius;
+        background: Theme.track;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        property <length> span: self.width - 2px;
+        property <length> in-x: 1px + Timeline.in-pos * self.span;
+        property <length> out-x: 1px + Timeline.out-pos * self.span;
+        // What the current drag moves: 0 nothing, 1 In, 2 Out, 3 the range, 4 the playhead.
+        property <int> mode;
+        property <float> grab-in;
+        property <float> grab-out;
+        property <float> grab-at;
+
+        // The part that plays.
+        Rectangle {
+            x: bar.in-x;
+            width: max(1px, bar.out-x - bar.in-x);
+            y: 1px;
+            height: parent.height - 2px;
+            background: Theme.accent.with-alpha(0.16);
+        }
+        // Cue markers.
+        for pos[i] in Timeline.cues: Rectangle {
+            visible: pos >= 0;
+            x: 1px + pos * bar.span - 1px;
+            y: 1px;
+            width: 2px;
+            height: parent.height - 2px;
+            background: Theme.text-dim;
+            Text {
+                x: 3px;
+                y: 1px;
+                text: i + 1;
+                color: Theme.text-dim;
+                font-size: 8px;
+                font-weight: 700;
+            }
+        }
+        // In and Out handles.
+        Rectangle {
+            x: bar.in-x;
+            width: 3px;
+            background: Theme.accent;
+        }
+        Rectangle {
+            x: bar.out-x - 3px;
+            width: 3px;
+            background: Theme.accent;
+        }
+        // The playhead.
+        if Timeline.playhead >= 0: Rectangle {
+            x: 1px + Timeline.playhead * bar.span - 1px;
+            width: 2px;
+            background: Theme.text;
+        }
+
+        ta := TouchArea {
+            mouse-cursor: bar.mode == 4 || bar.mode == 0 ? pointer : ew-resize;
+            property <float> at: clamp((self.mouse-x - 1px) / bar.span, 0, 1);
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    bar.grab-in = Timeline.in-pos;
+                    bar.grab-out = Timeline.out-pos;
+                    bar.grab-at = self.at;
+                    if abs(self.mouse-x - bar.in-x) <= 6px {
+                        bar.mode = 1;
+                    } else if abs(self.mouse-x - bar.out-x) <= 6px {
+                        bar.mode = 2;
+                    } else if e.modifiers.shift && self.mouse-x > bar.in-x && self.mouse-x < bar.out-x {
+                        bar.mode = 3;
+                    } else {
+                        bar.mode = 4;
+                        Timeline.scrub(self.at);
+                    }
+                } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    bar.mode = 0;
+                }
+            }
+            moved => {
+                if bar.mode == 1 {
+                    Timeline.range(min(self.at, Timeline.out-pos), Timeline.out-pos);
+                } else if bar.mode == 2 {
+                    Timeline.range(Timeline.in-pos, max(self.at, Timeline.in-pos));
+                } else if bar.mode == 3 {
+                    // Shift-drag moves the range and keeps its length.
+                    let d = clamp(self.at - bar.grab-at, -bar.grab-in, 1 - bar.grab-out);
+                    Timeline.range(bar.grab-in + d, bar.grab-out + d);
+                } else if bar.mode == 4 {
+                    Timeline.scrub(self.at);
+                }
+            }
+            double-clicked => {
+                // Double-click a handle to reset it to the file's start or end.
+                if abs(self.mouse-x - bar.in-x) <= 6px {
+                    Timeline.range(0, Timeline.out-pos);
+                } else if abs(self.mouse-x - bar.out-x) <= 6px {
+                    Timeline.range(Timeline.in-pos, 1);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        height: 12px;
+        Text {
+            text: "In " + Timeline.clock(Timeline.in-pos);
+            color: Theme.text-faint;
+            font-size: 10px;
+        }
+        Text {
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            text: Timeline.playhead >= 0 ? Timeline.clock(Timeline.playhead) : "";
+            color: Theme.text-dim;
+            font-size: 10px;
+        }
+        Text {
+            text: "Out " + Timeline.clock(Timeline.out-pos);
+            color: Theme.text-faint;
+            font-size: 10px;
+        }
+    }
+    HorizontalLayout {
+        spacing: 3px;
+        for pos[i] in Timeline.cues: CueButton {
+            horizontal-stretch: 1;
+            index: i;
+            set: pos >= 0;
+        }
+    }
+}
