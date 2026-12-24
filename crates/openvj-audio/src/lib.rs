@@ -5,7 +5,9 @@
 //! presence and audio clocks per band, and a log-spaced spectrum with the waveform for
 //! shaders. It is pure and runs on the UI
 //! thread once per frame. With the `input` feature, [`AudioInput`] captures an input
-//! device with cpal and hands its samples over through a small shared buffer.
+//! device with cpal and hands its samples over through a small shared buffer. [`mixer`]
+//! plays clip sound in step with clip positions, and with the `output` feature,
+//! [`AudioOutput`] sends it to an output device.
 
 use std::sync::Arc;
 
@@ -16,6 +18,11 @@ use rustfft::{Fft, FftPlanner};
 mod input;
 #[cfg(feature = "input")]
 pub use input::{AudioInput, input_device_names};
+pub mod mixer;
+#[cfg(feature = "output")]
+mod output;
+#[cfg(feature = "output")]
+pub use output::{AudioOutput, output_device_names};
 
 pub const BAND_COUNT: usize = 4;
 /// Default release time of the band levels, in seconds.

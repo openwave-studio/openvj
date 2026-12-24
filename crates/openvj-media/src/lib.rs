@@ -151,6 +151,37 @@ pub fn probe(path: &Path) -> Result<VideoInfo> {
     Ok(VideoInfo { width, height, fps, duration, frames, decoder: alpha_decoder(&codec, alpha) })
 }
 
+/// True if the file has a sound track FFmpeg can read.
+pub fn has_audio(path: &Path) -> bool {
+    Command::new(tool_path("ffprobe"))
+        .args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("audio"))
+}
+
+/// Decodes the first sound track of `path` (a movie or an audio file) to interleaved 16-bit
+/// stereo at `rate` Hz, at most `max_secs` long. `None` when the file has no sound.
+pub fn decode_audio(path: &Path, rate: u32, max_secs: f64) -> Result<Option<Vec<i16>>> {
+    if !has_audio(path) {
+        return Ok(None);
+    }
+    let mut cmd = Command::new(tool_path("ffmpeg"));
+    cmd.args(["-nostdin", "-loglevel", "error", "-i"]).arg(path);
+    cmd.args(["-map", "0:a:0", "-vn", "-t", &format!("{max_secs:.3}")]);
+    cmd.args(["-ac", "2", "-ar", &rate.to_string(), "-f", "s16le", "-acodec", "pcm_s16le", "-"]);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let out = cmd.output().context("could not run ffmpeg (is FFmpeg installed?)")?;
+    if !out.status.success() && out.stdout.is_empty() {
+        bail!("ffmpeg could not decode the sound: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let samples =
+        out.stdout.chunks_exact(4).flat_map(|f| [i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]])]);
+    Ok(Some(samples.collect()))
+}
+
 /// FFmpeg's own VP8/VP9 decoders ignore the alpha channel WebM stores alongside the
 /// picture, so a transparent WebM would play opaque. libvpx's decoders keep it.
 fn alpha_decoder(codec: &str, alpha: bool) -> Option<&'static str> {
@@ -233,6 +264,8 @@ pub struct LoadedMedia {
     pub video: Option<VideoInfo>,
     /// Codec name for codecs openVJ decodes itself (e.g. "DXV HQ").
     pub codec: Option<&'static str>,
+    /// The video has a sound track.
+    pub sound: bool,
 }
 
 pub fn load_image(path: &Path, max_w: u32, max_h: u32) -> Result<Frame> {
@@ -265,7 +298,8 @@ pub fn load_media(path: &Path, is_video: bool, max: (u32, u32), thumb: (u32, u32
     } else {
         None
     };
-    Ok(LoadedMedia { frame, thumb, video, codec })
+    let sound = is_video && has_audio(path);
+    Ok(LoadedMedia { frame, thumb, video, codec, sound })
 }
 
 /// Plays RGBA frames from a video file at any position, forwards or backwards.
@@ -501,6 +535,38 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(got.unwrap().chunks(4).all(|p| p[3] == 0), "playback keeps the alpha too");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Needs `ffmpeg` on PATH; generates a clip with a 1 kHz tone.
+    #[test]
+    fn decodes_sound_tracks() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not installed");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("openvj-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (with, without) = (dir.join("tone.mp4"), dir.join("mute.mp4"));
+        let make = |path: &Path, sound: bool| {
+            let mut cmd = Command::new(tool_path("ffmpeg"));
+            cmd.args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=25:duration=1"]);
+            if sound {
+                cmd.args(["-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100:duration=1"]);
+            }
+            cmd.args(["-pix_fmt", "yuv420p", "-shortest"]).arg(path).status().unwrap().success()
+        };
+        assert!(make(&with, true) && make(&without, false));
+        assert!(has_audio(&with));
+        assert!(!has_audio(&without));
+        assert!(load_media(&with, true, (64, 48), (16, 16)).unwrap().sound);
+        assert_eq!(decode_audio(&without, 48_000, 60.0).unwrap(), None);
+        let pcm = decode_audio(&with, 48_000, 60.0).unwrap().unwrap();
+        let secs = pcm.len() as f64 / 2.0 / 48_000.0;
+        assert!((secs - 1.0).abs() < 0.1, "about a second of stereo at 48 kHz, got {secs}");
+        assert!(pcm.iter().any(|s| s.unsigned_abs() > 1000), "the tone is there");
+        let short = decode_audio(&with, 48_000, 0.5).unwrap().unwrap();
+        assert!(short.len() <= 48_000 + 64, "max_secs caps the length");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

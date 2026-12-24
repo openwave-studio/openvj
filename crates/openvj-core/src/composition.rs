@@ -384,6 +384,9 @@ pub struct Clip {
     /// How launching the clip behaves.
     #[serde(default, skip_serializing_if = "is_default")]
     pub trigger: TriggerStyle,
+    /// Volume and pan of the clip's sound (Resolume's clip Audio Track).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub audio: crate::ClipAudio,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -439,6 +442,7 @@ impl Clip {
             macros: Vec::new(),
             autopilot: Autopilot::Off,
             trigger: TriggerStyle::Normal,
+            audio: crate::ClipAudio::default(),
         }
     }
 
@@ -659,6 +663,10 @@ pub struct Layer {
     pub group: Option<usize>,
     #[serde(default)]
     pub crossfade: CrossfadeSide,
+    /// Volume of the layer's sound in dB (Resolume's layer Audio Track). The opacity fader
+    /// doesn't change the sound.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub volume_db: f32,
     /// One slot per composition column.
     pub clips: Vec<Option<Clip>>,
     #[serde(skip)]
@@ -703,6 +711,7 @@ impl Layer {
             overlay: None,
             group: None,
             crossfade: CrossfadeSide::None,
+            volume_db: 0.0,
             clips: vec![None; columns],
             active: None,
             fade: None,
@@ -893,6 +902,9 @@ pub struct Composition {
     /// 0..[`MAX_REACTIVITY`], like Synesthesia's Reactivity. 1 leaves them as analysed.
     #[serde(default = "default_reactivity")]
     pub reactivity: f32,
+    /// Master volume of all clip sound in dB (Resolume's composition Audio Track).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub volume_db: f32,
     next_id: u64,
     /// Clock reading from the last [`Composition::tick`]: (seconds, beat).
     #[serde(skip)]
@@ -933,6 +945,7 @@ impl Composition {
             groups: Vec::new(),
             crossfader: Crossfader::default(),
             reactivity: 1.0,
+            volume_db: 0.0,
             next_id: 1,
             clock: (0.0, 0.0),
         };

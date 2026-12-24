@@ -1367,6 +1367,10 @@ export component MainWindow inherits Window {
     in property <[string]> audio-devices;
     in property <int> audio-device-index;
     in property <string> audio-status;
+    in property <bool> sound-on;
+    in property <[string]> sound-devices;
+    in property <int> sound-device-index;
+    in property <string> sound-status;
     in property <bool> link-available;
     in property <bool> link-on;
     in property <int> link-peers;
@@ -1480,6 +1484,8 @@ export component MainWindow inherits Window {
     callback relink-media();
     callback audio-toggle();
     callback audio-pick(int);
+    callback sound-toggle();
+    callback sound-pick(int);
     callback link-toggle();
     callback clock-toggle();
     callback midi-toggle();
@@ -2093,6 +2099,12 @@ export component MainWindow inherits Window {
             audio-device-index: root.audio-device-index;
             audio-status: root.audio-status;
             audio-params: root.audio-params;
+            sound-on: root.sound-on;
+            sound-devices: root.sound-devices;
+            sound-device-index: root.sound-device-index;
+            sound-status: root.sound-status;
+            sound-toggle => { root.sound-toggle(); }
+            sound-pick(i) => { root.sound-pick(i); }
             link-available: root.link-available;
             link-on: root.link-on;
             link-peers: root.link-peers;

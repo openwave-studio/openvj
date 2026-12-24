@@ -24,6 +24,7 @@ mod playback;
 mod playlist;
 pub mod shadertoy;
 mod song;
+mod sound;
 mod tempo;
 
 pub use composition::*;
@@ -38,4 +39,5 @@ pub use overlay::*;
 pub use playback::*;
 pub use playlist::*;
 pub use song::*;
+pub use sound::*;
 pub use tempo::*;

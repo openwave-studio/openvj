@@ -83,6 +83,13 @@ const SPEED_INDEX: usize = openvj_core::PARAM_COUNT;
 /// Clip scope rows after speed: beats per pass when beat-synced, and still/generator length.
 const BEATS_INDEX: usize = SPEED_INDEX + 1;
 const DURATION_INDEX: usize = SPEED_INDEX + 2;
+/// Clip scope rows for the clip's sound.
+const VOLUME_INDEX: usize = SPEED_INDEX + 3;
+const PAN_INDEX: usize = SPEED_INDEX + 4;
+/// The layer scope's Volume row (after opacity and transition).
+const LAYER_VOLUME_INDEX: usize = 2;
+/// The composition scope's Volume row (after the crossfader).
+const COMP_VOLUME_INDEX: usize = CROSSFADER_INDEX + 1;
 /// Index of the crossfader row in the composition scope (after master, gain and release).
 const CROSSFADER_INDEX: usize = 3;
 const MAX_DURATION: f32 = 60.0;
@@ -234,6 +241,10 @@ pub struct App {
     audio_devices: Vec<String>,
     audio_device: usize,
     audio_status: String,
+    /// Sound of the playing video clips.
+    sound: crate::clip_sound::ClipSound,
+    /// Video clips whose file has a sound track, from loading them.
+    sound_clips: HashSet<ClipId>,
 
     midi: Option<MidiPorts>,
     /// Port names when the ports were last opened, to notice controllers being plugged in.
@@ -406,6 +417,8 @@ impl App {
             audio_devices: vec!["Default input".into()],
             audio_device: 0,
             audio_status: "Off. Turn it on to drive mapped parameters from the FFT bands.".into(),
+            sound: crate::clip_sound::ClipSound::new(),
+            sound_clips: HashSet::new(),
             midi: None,
             midi_port_list: Vec::new(),
             midi_scan_at: 0.0,
@@ -841,6 +854,11 @@ impl App {
                         }
                         None => format!("{}×{} image", m.frame.width, m.frame.height),
                     };
+                    if m.sound {
+                        self.sound_clips.insert(id);
+                    } else {
+                        self.sound_clips.remove(&id);
+                    }
                     self.media.insert(id, Media::Ready { video: m.video, detail });
                 }
                 Err(e) => {
@@ -926,6 +944,31 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Sends the sound of the playing video clips to the audio output.
+    fn update_sound(&mut self, now: f64, beat: f64) {
+        let sounding = self.comp.sounding(now, beat, &self.inputs);
+        let selected =
+            self.selected.and_then(|(l, c)| self.comp.clip(l, c)).filter(|c| self.sound_clips.contains(&c.id));
+        let prefetch = selected.and_then(|c| match &c.source {
+            ClipSource::Video { path } => Some(c.audio.file.clone().unwrap_or_else(|| path.clone())),
+            _ => None,
+        });
+        self.sound.update(&sounding, prefetch.as_deref(), self.comp.volume_db, now);
+        if std::mem::take(&mut self.sound.dirty) {
+            self.props_dirty = true;
+        }
+    }
+
+    pub fn sound_toggle(&mut self) {
+        self.sound.toggle();
+        self.props_dirty = true;
+    }
+
+    pub fn sound_pick(&mut self, i: usize) {
+        self.sound.pick(i);
+        self.props_dirty = true;
     }
 
     /// Opens camera and Syphon inputs while a clip using them plays or is selected, and
@@ -1077,6 +1120,7 @@ impl App {
         self.update_opendj(ui);
         self.inputs = self.update_audio(beat, dt);
         let inputs = self.inputs;
+        self.update_sound(now, beat);
         self.player.listen(&inputs, self.comp.bpm, dt, now, beat);
         for clip in self.comp.layers.iter_mut().flat_map(|l| l.clips.iter_mut().flatten().chain(l.held.iter_mut())) {
             clip.apply_macros(&inputs);
@@ -1311,6 +1355,7 @@ impl App {
                     &inputs,
                     crossfade_label,
                 ),
+                volume_row(COMP_VOLUME_INDEX, comp.volume_db),
             ],
         );
         ui.set_live_master(comp.master_value(&inputs));
@@ -1348,6 +1393,7 @@ impl App {
                     vec![
                         param_row(0, "Opacity", &opacity, 1.0, &inputs, pct),
                         fixed_row(1, "Transition", t / MAX_TRANSITION, 0.0, format!("{t:.1} s")),
+                        volume_row(LAYER_VOLUME_INDEX, layer.volume_db),
                     ],
                 );
                 self.layer_fx.update(&layer.effects, &inputs);
@@ -1461,6 +1507,18 @@ impl App {
                 let d = clip.duration.unwrap_or(DEFAULT_CLIP_SECS);
                 let reset = DEFAULT_CLIP_SECS / MAX_DURATION;
                 rows.push(fixed_row(DURATION_INDEX, "Duration", d / MAX_DURATION, reset, format!("{d:.1} s")));
+            }
+            if matches!(clip.source, ClipSource::Video { .. })
+                && (self.sound_clips.contains(&clip.id) || clip.audio.file.is_some())
+            {
+                rows.push(volume_row(VOLUME_INDEX, clip.audio.volume_db));
+                let pan = clip.audio.pan;
+                let label = match pan {
+                    p if p.abs() < 0.005 => "Centre".to_owned(),
+                    p if p < 0.0 => format!("L {:.0}%", -p * 100.0),
+                    p => format!("R {:.0}%", p * 100.0),
+                };
+                rows.push(fixed_row(PAN_INDEX, "Pan", (pan + 1.0) / 2.0, 0.5, label));
             }
         }
         for row in rows.iter_mut().filter(|r| r.modulatable) {
@@ -1709,6 +1767,11 @@ impl App {
         ui.set_audio_devices(ModelRc::new(VecModel::from(devices)));
         ui.set_audio_device_index(self.audio_device as i32);
         ui.set_audio_status(self.audio_status.as_str().into());
+        ui.set_sound_on(self.sound.on);
+        let devices: Vec<SharedString> = self.sound.devices.iter().map(|d| d.as_str().into()).collect();
+        ui.set_sound_devices(ModelRc::new(VecModel::from(devices)));
+        ui.set_sound_device_index(self.sound.device as i32);
+        ui.set_sound_status(self.sound.status.as_str().into());
 
         let status = if self.escape_at.is_some() {
             "Press Esc again to clear all layers".to_owned()
@@ -2950,6 +3013,7 @@ impl App {
                 1 => self.comp.reactivity = (v * MAX_REACTIVITY * 100.0).round() / 100.0,
                 2 => self.analyzer.release = (v * MAX_RELEASE).max(0.01),
                 CROSSFADER_INDEX => self.comp.crossfader.position = v,
+                COMP_VOLUME_INDEX => self.comp.volume_db = volume_db(v),
                 _ => {}
             },
             scope::GROUP => {
@@ -2968,6 +3032,7 @@ impl App {
                 match index {
                     0 => layer.opacity = v,
                     1 => layer.transition_secs = (v * MAX_TRANSITION * 10.0).round() / 10.0,
+                    LAYER_VOLUME_INDEX => layer.volume_db = volume_db(v),
                     _ => {}
                 }
             }
@@ -3005,6 +3070,10 @@ impl App {
                     clip.sync_beats = Some(SYNC_BEATS[i.min(SYNC_BEATS.len() - 1)]);
                 } else if index == DURATION_INDEX {
                     clip.duration = Some(((v * MAX_DURATION * 10.0).round() / 10.0).max(0.1));
+                } else if index == VOLUME_INDEX {
+                    clip.audio.volume_db = volume_db(v);
+                } else if index == PAN_INDEX {
+                    clip.audio.pan = ((v * 2.0 - 1.0) * 100.0).round() / 100.0;
                 } else if let Some(p) = clip.params.get_mut(index) {
                     *p = v;
                 }
@@ -4085,6 +4154,20 @@ fn random_seed() -> u32 {
 }
 
 /// A row without a modulator (speed, transition, analyser settings).
+/// A sound Volume row: the bar runs linearly in dB from silence to +12 dB, resetting to 0 dB.
+fn volume_row(index: usize, db: f32) -> ParamData {
+    use openvj_core::{MAX_DB, MIN_DB};
+    let span = MAX_DB - MIN_DB;
+    let label = if db <= MIN_DB { "−∞ dB".to_owned() } else { format!("{db:+.1} dB") };
+    fixed_row(index, "Volume", (db - MIN_DB) / span, -MIN_DB / span, label)
+}
+
+/// The dB a Volume bar at `v` (0..1) stands for, in steps of 0.5 dB.
+fn volume_db(v: f32) -> f32 {
+    use openvj_core::{MAX_DB, MIN_DB};
+    ((MIN_DB + v * (MAX_DB - MIN_DB)) * 2.0).round() / 2.0
+}
+
 fn fixed_row(index: usize, name: &str, value: f32, reset: f32, display: String) -> ParamData {
     ParamData {
         index: index as i32,
