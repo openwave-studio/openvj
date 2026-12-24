@@ -125,6 +125,28 @@ pub struct EffectRef {
     pub index: usize,
 }
 
+/// A clip by its slot, or whichever clip a layer is playing when the message arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClipRef {
+    Slot { layer: usize, column: usize },
+    Playing { layer: LayerRef },
+}
+
+impl ClipRef {
+    /// The (layer, column) this names right now, if that slot holds a clip.
+    pub fn resolve(self, comp: &Composition, selected: usize) -> Option<(usize, usize)> {
+        let slot = match self {
+            ClipRef::Slot { layer, column } => (layer, column),
+            ClipRef::Playing { layer } => {
+                let l = layer.resolve(selected);
+                (l, comp.layers.get(l)?.playing_column()?)
+            }
+        };
+        comp.clip(slot.0, slot.1).map(|_| slot)
+    }
+}
+
 /// What a mapping controls.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -200,7 +222,71 @@ pub enum MidiTarget {
     Tempo,
     /// The A/B crossfader's position.
     Crossfader,
+    /// A layer's transition time, across 0..[`MAX_TRANSITION`] seconds.
+    LayerTransition {
+        layer: LayerRef,
+    },
+    /// A channel of a layer's fixed Transform.
+    LayerTransform {
+        layer: LayerRef,
+        param: usize,
+    },
+    /// A clip's speed, across 0..[`MAX_CLIP_SPEED`].
+    ClipSpeed {
+        clip: ClipRef,
+    },
+    /// A generator parameter of a clip: a built-in generator's parameter, or an ISF
+    /// generator's channel.
+    ClipParam {
+        clip: ClipRef,
+        param: usize,
+    },
+    /// A channel of a clip's fixed Transform.
+    ClipTransform {
+        clip: ClipRef,
+        param: usize,
+    },
+    ClipEffectParam {
+        clip: ClipRef,
+        effect: usize,
+        param: usize,
+    },
+    ClipEffectMix {
+        clip: ClipRef,
+        effect: usize,
+    },
+    ClipEffectBypass {
+        clip: ClipRef,
+        effect: usize,
+    },
+    GroupOpacity {
+        group: usize,
+    },
+    GroupBypass {
+        group: usize,
+    },
+    GroupSolo {
+        group: usize,
+    },
+    GroupEffectParam {
+        group: usize,
+        effect: usize,
+        param: usize,
+    },
+    GroupEffectMix {
+        group: usize,
+        effect: usize,
+    },
+    GroupEffectBypass {
+        group: usize,
+        effect: usize,
+    },
 }
+
+/// The fastest clip speed a full-range fader on [`MidiTarget::ClipSpeed`] reaches.
+pub const MAX_CLIP_SPEED: f32 = 4.0;
+/// The longest transition a full-range fader on [`MidiTarget::LayerTransition`] sets, in seconds.
+pub const MAX_TRANSITION: f32 = 4.0;
 
 /// The tempo a full-range fader on [`MidiTarget::Tempo`] covers (Resolume's range).
 pub const BPM_RANGE: (f32, f32) = (20.0, 500.0);
@@ -217,12 +303,31 @@ impl MidiTarget {
                 | MidiTarget::EffectMix { .. }
                 | MidiTarget::Tempo
                 | MidiTarget::Crossfader
+                | MidiTarget::LayerTransition { .. }
+                | MidiTarget::LayerTransform { .. }
+                | MidiTarget::ClipSpeed { .. }
+                | MidiTarget::ClipParam { .. }
+                | MidiTarget::ClipTransform { .. }
+                | MidiTarget::ClipEffectParam { .. }
+                | MidiTarget::ClipEffectMix { .. }
+                | MidiTarget::GroupOpacity { .. }
+                | MidiTarget::GroupEffectParam { .. }
+                | MidiTarget::GroupEffectMix { .. }
         )
     }
 
     /// True for on/off targets.
     pub fn is_switch(&self) -> bool {
-        matches!(self, MidiTarget::LayerBypass { .. } | MidiTarget::LayerSolo { .. } | MidiTarget::EffectBypass { .. })
+        matches!(
+            self,
+            MidiTarget::LayerBypass { .. }
+                | MidiTarget::LayerSolo { .. }
+                | MidiTarget::EffectBypass { .. }
+                | MidiTarget::ClipEffectBypass { .. }
+                | MidiTarget::GroupBypass { .. }
+                | MidiTarget::GroupSolo { .. }
+                | MidiTarget::GroupEffectBypass { .. }
+        )
     }
 
     /// The behaviour a newly learned mapping starts with: faders follow a knob (or flip
@@ -265,6 +370,8 @@ impl MidiTarget {
             MidiTarget::EffectParam { effect, param } => format!("fx:{}:{param}", chain(effect)?),
             MidiTarget::EffectMix { effect } => format!("fxmix:{}", chain(effect)?),
             MidiTarget::EffectBypass { effect } => format!("fxbypass:{}", chain(effect)?),
+            MidiTarget::GroupBypass { group } => format!("gbypass:{group}"),
+            MidiTarget::GroupSolo { group } => format!("gsolo:{group}"),
             _ => return None,
         })
     }
@@ -296,6 +403,8 @@ impl MidiTarget {
             ("fx", 4) => MidiTarget::EffectParam { effect: effect()?, param: num(3)? },
             ("fxmix", 3) => MidiTarget::EffectMix { effect: effect()? },
             ("fxbypass", 3) => MidiTarget::EffectBypass { effect: effect()? },
+            ("gbypass", 2) => MidiTarget::GroupBypass { group: num(1)? },
+            ("gsolo", 2) => MidiTarget::GroupSolo { group: num(1)? },
             _ => return None,
         })
     }
@@ -356,6 +465,71 @@ pub struct MidiMap {
     /// OSC addresses learned in map mode (see [`crate::osc`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub osc: Vec<crate::osc::OscMapping>,
+    /// Computer keys learned in keyboard map mode.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<KeyMapping>,
+}
+
+/// A computer key driving one target, like Resolume's keyboard shortcuts. Keys are buttons:
+/// they toggle, press or hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyMapping {
+    /// The key's text as typed: "q", "Q" (with Shift), " ", or one of the special keys
+    /// such as the arrows (see [`key_label`]).
+    pub key: String,
+    pub target: MidiTarget,
+    #[serde(default)]
+    pub behaviour: MidiBehaviour,
+    #[serde(default)]
+    pub min: f32,
+    #[serde(default = "one")]
+    pub max: f32,
+}
+
+/// Special keys, as Slint reports them, and how they are shown.
+const SPECIAL_KEYS: &[(char, &str)] = &[
+    (' ', "Space"),
+    ('\t', "Tab"),
+    ('\n', "Return"),
+    ('\r', "Return"),
+    ('\u{F700}', "↑"),
+    ('\u{F701}', "↓"),
+    ('\u{F702}', "←"),
+    ('\u{F703}', "→"),
+    ('\u{F704}', "F1"),
+    ('\u{F705}', "F2"),
+    ('\u{F706}', "F3"),
+    ('\u{F707}', "F4"),
+    ('\u{F708}', "F5"),
+    ('\u{F709}', "F6"),
+    ('\u{F70A}', "F7"),
+    ('\u{F70B}', "F8"),
+    ('\u{F70C}', "F9"),
+    ('\u{F70D}', "F10"),
+    ('\u{F70E}', "F11"),
+    ('\u{F70F}', "F12"),
+    ('\u{F729}', "Home"),
+    ('\u{F72B}', "End"),
+    ('\u{F72C}', "Page Up"),
+    ('\u{F72D}', "Page Down"),
+];
+
+/// True for a key that can be mapped: one printable character or a special key from the
+/// list. Escape, Delete and Backspace stay the app's, and so do modifier keys on their own.
+pub fn is_mappable_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+    SPECIAL_KEYS.iter().any(|(k, _)| *k == c) || (!c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(&c))
+}
+
+/// How a key is shown on its tag: "Q", "⇧Q", "Space", "←".
+pub fn key_label(key: &str) -> String {
+    let mut chars = key.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return key.to_owned() };
+    if let Some((_, name)) = SPECIAL_KEYS.iter().find(|(k, _)| *k == c) {
+        return (*name).to_owned();
+    }
+    if c.is_uppercase() { format!("⇧{c}") } else { c.to_uppercase().collect() }
 }
 
 /// What a single message asks for.
@@ -379,7 +553,7 @@ pub struct MidiAction {
 
 impl MidiMap {
     pub fn is_empty(&self) -> bool {
-        self.mappings.is_empty() && self.osc.is_empty()
+        self.mappings.is_empty() && self.osc.is_empty() && self.keys.is_empty()
     }
 
     /// Maps `control` (from `device`, when known) to `target`, as in map mode. It replaces
@@ -403,12 +577,57 @@ impl MidiMap {
         self.mappings.last().unwrap()
     }
 
-    /// Removes every mapping of `target`. Returns true if there was one.
+    /// Removes every MIDI and OSC mapping of `target`. Returns true if there was one.
     pub fn forget(&mut self, target: MidiTarget) -> bool {
         let before = self.mappings.len() + self.osc.len();
         self.mappings.retain(|m| m.target != target);
         self.osc.retain(|m| m.target != target);
         self.mappings.len() + self.osc.len() != before
+    }
+
+    /// Maps `key` to `target`, as in keyboard map mode, replacing any key mapping of that
+    /// target and any other target of that key.
+    pub fn learn_key(&mut self, key: &str, target: MidiTarget) -> &KeyMapping {
+        self.keys.retain(|m| m.target != target && m.key != key);
+        let behaviour = match target.default_behaviour(MidiControl { kind: MidiKind::Note, channel: 0, number: 0 }) {
+            MidiBehaviour::Fader => MidiBehaviour::Toggle,
+            b => b,
+        };
+        self.keys.push(KeyMapping { key: key.to_owned(), target, behaviour, min: 0.0, max: 1.0 });
+        self.keys.last().unwrap()
+    }
+
+    /// Removes the key mapping of `target`. Returns true if there was one.
+    pub fn forget_key(&mut self, target: MidiTarget) -> bool {
+        let before = self.keys.len();
+        self.keys.retain(|m| m.target != target);
+        self.keys.len() != before
+    }
+
+    pub fn key_mapping_for(&self, target: MidiTarget) -> Option<&KeyMapping> {
+        self.keys.iter().find(|m| m.target == target)
+    }
+
+    pub fn key_mapping_for_mut(&mut self, target: MidiTarget) -> Option<&mut KeyMapping> {
+        self.keys.iter_mut().find(|m| m.target == target)
+    }
+
+    /// True if `key` drives anything (so it shouldn't also search or launch a column).
+    pub fn has_key(&self, key: &str) -> bool {
+        self.keys.iter().any(|m| m.key == key)
+    }
+
+    /// The actions a key press (or release) triggers. A release matches the key in either
+    /// case, so letting go of Shift before the key still ends a hold.
+    pub fn handle_key(&self, key: &str, press: bool) -> Vec<MidiAction> {
+        self.keys
+            .iter()
+            .filter(|m| if press { m.key == key } else { m.key.to_lowercase() == key.to_lowercase() })
+            .filter_map(|m| {
+                let input = input_for(m.target, m.behaviour, m.min, m.max, press, if press { 1.0 } else { 0.0 })?;
+                Some(MidiAction { target: m.target, input })
+            })
+            .collect()
     }
 
     /// The first mapping of `target`, if any.
@@ -439,26 +658,39 @@ impl MidiMap {
             .iter()
             .filter(|m| m.control == control && listens(m))
             .filter_map(|m| {
-                let input = if m.target.is_ranged() || m.target.is_switch() {
-                    match m.behaviour {
-                        MidiBehaviour::Fader => MidiInput::Set(m.min + (m.max - m.min) * msg.value()),
-                        MidiBehaviour::Toggle if press => MidiInput::Toggle { min: m.min, max: m.max },
-                        MidiBehaviour::Press if press => MidiInput::Set(m.max),
-                        MidiBehaviour::Hold => MidiInput::Set(if press { m.max } else { m.min }),
-                        _ => return None,
-                    }
-                } else if let MidiTarget::ClipLaunch { .. } = m.target {
-                    // Clip launches carry the note's velocity, and its release, for Piano clips.
-                    if press { MidiInput::Set(msg.value()) } else { MidiInput::Release }
-                } else if press {
-                    MidiInput::Trigger
-                } else {
-                    return None;
-                };
+                let input = input_for(m.target, m.behaviour, m.min, m.max, press, msg.value())?;
                 Some(MidiAction { target: m.target, input })
             })
             .collect()
     }
+}
+
+/// What a button or fader message asks of a target: `press` is whether it went down, and
+/// `value` its 0..1 value (a knob's position, a pad's velocity).
+fn input_for(
+    target: MidiTarget,
+    behaviour: MidiBehaviour,
+    min: f32,
+    max: f32,
+    press: bool,
+    value: f32,
+) -> Option<MidiInput> {
+    Some(if target.is_ranged() || target.is_switch() {
+        match behaviour {
+            MidiBehaviour::Fader => MidiInput::Set(min + (max - min) * value),
+            MidiBehaviour::Toggle if press => MidiInput::Toggle { min, max },
+            MidiBehaviour::Press if press => MidiInput::Set(max),
+            MidiBehaviour::Hold => MidiInput::Set(if press { max } else { min }),
+            _ => return None,
+        }
+    } else if let MidiTarget::ClipLaunch { .. } = target {
+        // Clip launches carry the note's velocity, and its release, for Piano clips.
+        if press { MidiInput::Set(value) } else { MidiInput::Release }
+    } else if press {
+        MidiInput::Trigger
+    } else {
+        return None;
+    })
 }
 
 /// True if a port name and a preset's device name refer to the same controller. Port names
@@ -615,8 +847,150 @@ pub fn apply_midi(comp: &mut Composition, action: MidiAction, now: f64, selected
             ranged(&mut v, input);
             comp.bpm = ((lo + v * (hi - lo)) * 10.0).round() / 10.0;
         }
+        MidiTarget::LayerTransition { layer } => {
+            let Some(l) = layer_of(layer) else { return Ignored };
+            let t = &mut comp.layers[l].transition_secs;
+            let mut v = *t / MAX_TRANSITION;
+            ranged(&mut v, input);
+            *t = (v * MAX_TRANSITION * 10.0).round() / 10.0;
+        }
+        MidiTarget::GroupOpacity { group } => {
+            let Some(g) = comp.groups.get_mut(group) else { return Ignored };
+            ranged(&mut g.opacity, input);
+        }
+        MidiTarget::GroupBypass { group } => {
+            let Some(g) = comp.groups.get_mut(group) else { return Ignored };
+            switch(&mut g.bypass, input);
+        }
+        MidiTarget::GroupSolo { group } => {
+            let Some(g) = comp.groups.get_mut(group) else { return Ignored };
+            switch(&mut g.solo, input);
+        }
+        MidiTarget::ClipSpeed { clip } => {
+            let Some(c) = clip_mut(comp, clip, selected) else { return Ignored };
+            let mut v = c.speed / MAX_CLIP_SPEED;
+            ranged(&mut v, input);
+            c.speed = (v * MAX_CLIP_SPEED * 100.0).round() / 100.0;
+        }
+        MidiTarget::ClipParam { clip, param } => {
+            let Some(c) = clip_mut(comp, clip, selected) else { return Ignored };
+            let generator = c.source.is_generator();
+            match &mut c.source {
+                crate::ClipSource::Isf { generator } => {
+                    let Some(p) = channel_mut(generator, param) else { return Ignored };
+                    ranged(&mut p.value, input);
+                }
+                _ if generator && param < crate::PARAM_COUNT => ranged(&mut c.params[param], input),
+                _ => return Ignored,
+            }
+        }
+        target => {
+            let Some(fx) = target_effect_mut(comp, target, selected) else { return Ignored };
+            match target {
+                MidiTarget::LayerTransform { param, .. }
+                | MidiTarget::ClipTransform { param, .. }
+                | MidiTarget::ClipEffectParam { param, .. }
+                | MidiTarget::GroupEffectParam { param, .. } => {
+                    let Some(p) = channel_mut(fx, param) else { return Ignored };
+                    ranged(&mut p.value, input);
+                }
+                MidiTarget::ClipEffectMix { .. } | MidiTarget::GroupEffectMix { .. } => {
+                    ranged(&mut fx.mix.value, input)
+                }
+                _ => {
+                    let mut bypassed = !fx.enabled;
+                    switch(&mut bypassed, input);
+                    fx.enabled = !bypassed;
+                }
+            }
+        }
     }
     Changed
+}
+
+/// The clip a [`ClipRef`] names now.
+pub fn clip_mut(comp: &mut Composition, clip: ClipRef, selected: usize) -> Option<&mut crate::Clip> {
+    let (l, c) = clip.resolve(comp, selected)?;
+    comp.clip_mut(l, c)
+}
+
+/// Channel `index` of an effect's type (the order its parameters are shown in).
+fn channel_mut(fx: &mut crate::Effect, index: usize) -> Option<&mut crate::Param> {
+    let key = fx.ty()?.channels.get(index)?.key.clone();
+    fx.param_mut(&key)
+}
+
+/// The effect (or Transform) a clip, group or layer Transform target points at. `None` for
+/// other targets and for effects that don't exist.
+fn target_effect_mut(comp: &mut Composition, target: MidiTarget, selected: usize) -> Option<&mut crate::Effect> {
+    match target {
+        MidiTarget::LayerTransform { layer, .. } => Some(&mut comp.layers.get_mut(layer.resolve(selected))?.transform),
+        MidiTarget::ClipTransform { clip, .. } => Some(&mut clip_mut(comp, clip, selected)?.transform),
+        MidiTarget::ClipEffectParam { clip, effect, .. }
+        | MidiTarget::ClipEffectMix { clip, effect }
+        | MidiTarget::ClipEffectBypass { clip, effect } => clip_mut(comp, clip, selected)?.effects.get_mut(effect),
+        MidiTarget::GroupEffectParam { group, effect, .. }
+        | MidiTarget::GroupEffectMix { group, effect }
+        | MidiTarget::GroupEffectBypass { group, effect } => comp.groups.get_mut(group)?.effects.get_mut(effect),
+        _ => None,
+    }
+}
+
+/// A target's current value, 0..1 the way a fader on it would sit: faders give their
+/// value, switches 1 or 0, and a clip launch 1 while that clip plays. `None` when the
+/// target doesn't exist in this composition, or has no value (triggers).
+pub fn target_value(target: MidiTarget, comp: &Composition, selected: usize) -> Option<f32> {
+    let layer = |r: LayerRef| comp.layers.get(r.resolve(selected));
+    let flag = |b: bool| if b { 1.0 } else { 0.0 };
+    let clip = |c: ClipRef| c.resolve(comp, selected).and_then(|(l, col)| comp.clip(l, col));
+    let channel = |fx: &crate::Effect, i: usize| -> Option<f32> {
+        let ty = fx.ty()?;
+        let ch = ty.channels.get(i)?;
+        Some(fx.param(&ch.key).map_or(ch.default, |p| p.value))
+    };
+    let effect = |e: EffectRef| match e.layer {
+        None => comp.effects.get(e.index),
+        Some(l) => layer(l)?.effects.get(e.index),
+    };
+    let clip_fx = |c: ClipRef, i: usize| clip(c)?.effects.get(i);
+    let group_fx = |g: usize, i: usize| comp.groups.get(g)?.effects.get(i);
+    Some(match target {
+        MidiTarget::Master => comp.master,
+        MidiTarget::Crossfader => comp.crossfader.position,
+        MidiTarget::Tempo => ((comp.bpm - BPM_RANGE.0) / (BPM_RANGE.1 - BPM_RANGE.0)).clamp(0.0, 1.0),
+        MidiTarget::LayerOpacity { layer: l } => layer(l)?.opacity,
+        MidiTarget::LayerBypass { layer: l } => flag(layer(l)?.bypass),
+        MidiTarget::LayerSolo { layer: l } => flag(layer(l)?.solo),
+        MidiTarget::LayerTransition { layer: l } => (layer(l)?.transition_secs / MAX_TRANSITION).clamp(0.0, 1.0),
+        MidiTarget::LayerTransform { layer: l, param } => channel(&layer(l)?.transform, param)?,
+        MidiTarget::ClipLaunch { layer: l, column } => {
+            comp.clip(l, column)?;
+            flag(comp.layers.get(l)?.playing_column() == Some(column))
+        }
+        MidiTarget::EffectParam { effect: e, param } => channel(effect(e)?, param)?,
+        MidiTarget::EffectMix { effect: e } => effect(e)?.mix.value,
+        MidiTarget::EffectBypass { effect: e } => flag(!effect(e)?.enabled),
+        MidiTarget::ClipSpeed { clip: c } => (clip(c)?.speed / MAX_CLIP_SPEED).clamp(0.0, 1.0),
+        MidiTarget::ClipParam { clip: c, param } => {
+            let c = clip(c)?;
+            match &c.source {
+                crate::ClipSource::Isf { generator } => channel(generator, param)?,
+                s if s.is_generator() => *c.params.get(param)?,
+                _ => return None,
+            }
+        }
+        MidiTarget::ClipTransform { clip: c, param } => channel(&clip(c)?.transform, param)?,
+        MidiTarget::ClipEffectParam { clip: c, effect: e, param } => channel(clip_fx(c, e)?, param)?,
+        MidiTarget::ClipEffectMix { clip: c, effect: e } => clip_fx(c, e)?.mix.value,
+        MidiTarget::ClipEffectBypass { clip: c, effect: e } => flag(!clip_fx(c, e)?.enabled),
+        MidiTarget::GroupOpacity { group } => comp.groups.get(group)?.opacity,
+        MidiTarget::GroupBypass { group } => flag(comp.groups.get(group)?.bypass),
+        MidiTarget::GroupSolo { group } => flag(comp.groups.get(group)?.solo),
+        MidiTarget::GroupEffectParam { group, effect: e, param } => channel(group_fx(group, e)?, param)?,
+        MidiTarget::GroupEffectMix { group, effect: e } => group_fx(group, e)?.mix.value,
+        MidiTarget::GroupEffectBypass { group, effect: e } => flag(!group_fx(group, e)?.enabled),
+        _ => return None,
+    })
 }
 
 fn effect_mut(comp: &mut Composition, effect: EffectRef, selected: usize) -> Option<&mut crate::Effect> {
@@ -866,6 +1240,13 @@ mod tests {
                 MidiBehaviour::Fader,
             )],
             osc: Vec::new(),
+            keys: vec![KeyMapping {
+                key: "q".into(),
+                target: MidiTarget::ClipSpeed { clip: ClipRef::Playing { layer: LayerRef::Selected } },
+                behaviour: MidiBehaviour::Toggle,
+                min: 0.0,
+                max: 1.0,
+            }],
         };
         let json = serde_json::to_string(&map).unwrap();
         assert_eq!(serde_json::from_str::<MidiMap>(&json).unwrap(), map);
@@ -942,5 +1323,99 @@ mod tests {
         assert_eq!(MidiTarget::from_ui_id("cue:0:8"), None, "only 8 cues");
         assert_eq!(MidiTarget::from_ui_id("clip:1"), None);
         assert_eq!(MidiTarget::from_ui_id("nope"), None);
+    }
+
+    #[test]
+    fn clip_targets_follow_the_slot_or_the_playing_clip() {
+        let mut c = comp();
+        c.clip_mut(0, 0).unwrap().effects.push(Effect::new("blur"));
+        c.trigger(0, 2, 0.0);
+        let set = |v| MidiInput::Set(v);
+        let slot = ClipRef::Slot { layer: 0, column: 0 };
+        let playing = ClipRef::Playing { layer: LayerRef::Selected };
+        let act = |c: &mut Composition, target, input| apply_midi(c, MidiAction { target, input }, 0.0, 0);
+        assert_eq!(act(&mut c, MidiTarget::ClipSpeed { clip: playing }, set(0.5)), MidiEffect::Changed);
+        assert_eq!(c.clip(0, 2).unwrap().speed, MAX_CLIP_SPEED / 2.0);
+        act(&mut c, MidiTarget::ClipParam { clip: slot, param: 1 }, set(0.25));
+        assert_eq!(c.clip(0, 0).unwrap().params[1], 0.25);
+        act(&mut c, MidiTarget::ClipEffectMix { clip: slot, effect: 0 }, set(0.3));
+        assert_eq!(c.clip(0, 0).unwrap().effects[0].mix.value, 0.3);
+        act(&mut c, MidiTarget::ClipEffectBypass { clip: slot, effect: 0 }, MidiInput::Toggle { min: 0.0, max: 1.0 });
+        assert!(!c.clip(0, 0).unwrap().effects[0].enabled);
+        act(&mut c, MidiTarget::ClipTransform { clip: slot, param: 2 }, set(0.4));
+        assert_eq!(target_value(MidiTarget::ClipTransform { clip: slot, param: 2 }, &c, 0), Some(0.4));
+        // No effect there, or nothing playing on layer 2.
+        assert_eq!(act(&mut c, MidiTarget::ClipEffectMix { clip: slot, effect: 3 }, set(1.0)), MidiEffect::Ignored);
+        let none = ClipRef::Playing { layer: LayerRef::Index(1) };
+        assert_eq!(act(&mut c, MidiTarget::ClipSpeed { clip: none }, set(1.0)), MidiEffect::Ignored);
+        assert_eq!(target_value(MidiTarget::ClipSpeed { clip: none }, &c, 0), None);
+    }
+
+    #[test]
+    fn group_and_transform_targets() {
+        let mut c = comp();
+        c.groups.push(crate::LayerGroup::new("G"));
+        c.groups[0].effects.push(Effect::new("blur"));
+        let act = |c: &mut Composition, target, input| apply_midi(c, MidiAction { target, input }, 0.0, 1);
+        act(&mut c, MidiTarget::GroupOpacity { group: 0 }, MidiInput::Set(0.2));
+        act(&mut c, MidiTarget::GroupSolo { group: 0 }, MidiInput::Toggle { min: 0.0, max: 1.0 });
+        act(&mut c, MidiTarget::GroupEffectMix { group: 0, effect: 0 }, MidiInput::Set(0.6));
+        act(&mut c, MidiTarget::LayerTransition { layer: LayerRef::Selected }, MidiInput::Set(0.5));
+        act(&mut c, MidiTarget::LayerTransform { layer: LayerRef::Index(0), param: 0 }, MidiInput::Set(0.7));
+        assert_eq!(c.groups[0].opacity, 0.2);
+        assert!(c.groups[0].solo);
+        assert_eq!(c.groups[0].effects[0].mix.value, 0.6);
+        assert_eq!(c.layers[1].transition_secs, MAX_TRANSITION / 2.0);
+        let tf = MidiTarget::LayerTransform { layer: LayerRef::Index(0), param: 0 };
+        assert!((target_value(tf, &c, 0).unwrap() - 0.7).abs() < 1e-6);
+        assert_eq!(
+            apply_midi(
+                &mut c,
+                MidiAction { target: MidiTarget::GroupBypass { group: 5 }, input: MidiInput::Trigger },
+                0.0,
+                0
+            ),
+            MidiEffect::Ignored
+        );
+        let t = MidiTarget::GroupSolo { group: 2 };
+        assert_eq!(MidiTarget::from_ui_id(&t.ui_id().unwrap()), Some(t));
+    }
+
+    #[test]
+    fn keys_toggle_hold_and_launch() {
+        let mut map = MidiMap::default();
+        map.learn_key("q", MidiTarget::ClipLaunch { layer: 0, column: 2 });
+        let bypass = MidiTarget::LayerBypass { layer: LayerRef::Index(1) };
+        map.learn_key(" ", bypass);
+        map.key_mapping_for_mut(bypass).unwrap().behaviour = MidiBehaviour::Hold;
+        let mut c = comp();
+        let press = |c: &mut Composition, map: &MidiMap, key: &str, down: bool| {
+            for a in map.handle_key(key, down) {
+                apply_midi(c, a, 0.0, 0);
+            }
+        };
+        press(&mut c, &map, "q", true);
+        assert_eq!(c.layers[0].playing_column(), Some(2));
+        press(&mut c, &map, " ", true);
+        assert!(c.layers[1].bypass);
+        press(&mut c, &map, " ", false);
+        assert!(!c.layers[1].bypass);
+        // Shift+Q is another key, and re-learning a key moves it.
+        assert!(map.handle_key("Q", true).is_empty());
+        map.learn_key("q", MidiTarget::Master);
+        assert_eq!(map.keys.len(), 2);
+        assert_eq!(map.key_mapping_for(MidiTarget::Master).unwrap().behaviour, MidiBehaviour::Toggle);
+        assert!(map.has_key("q") && !map.is_empty());
+        assert!(map.forget_key(MidiTarget::Master) && !map.has_key("q"));
+        assert_eq!(key_label("q"), "Q");
+        assert_eq!(key_label("Q"), "⇧Q");
+        assert_eq!(key_label("\u{F702}"), "←");
+        assert!(is_mappable_key("q") && is_mappable_key(" ") && is_mappable_key("\u{F704}"));
+        assert!(
+            !is_mappable_key("\u{1b}")
+                && !is_mappable_key("\u{7f}")
+                && !is_mappable_key("\u{10}")
+                && !is_mappable_key("ab")
+        );
     }
 }
