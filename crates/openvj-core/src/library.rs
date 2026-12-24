@@ -680,7 +680,7 @@ pub fn overwrite_preset(path: &Path, preset: &Preset) -> std::io::Result<()> {
 }
 
 /// A name usable as a file name on every system.
-fn file_safe(name: &str) -> String {
+pub(crate) fn file_safe(name: &str) -> String {
     let s: String =
         name.chars()
             .map(|c| {

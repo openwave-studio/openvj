@@ -257,6 +257,21 @@ fn main() -> Result<()> {
         dropped!(on_dropped_on_chain, |a, item, scope: i32| a.drop_on_chain(&item, scope));
     }
 
+    // Effect card and chain menus: copy/paste and presets (ui/fx_menu.slint).
+    {
+        let g = ui.global::<FxMenu>();
+        macro_rules! fx {
+            ($setter:ident, |$app:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+                let (app, w, o) = (app.clone(), w.clone(), o.clone());
+                g.$setter(move |$($arg: $ty),*| with_app(&app, &w, &o, |$app| $body));
+            }};
+        }
+        fx!(on_action, |a, s: i32, i: i32, what: slint::SharedString| a.fx_action(s, i, &what));
+        fx!(on_apply_preset, |a, s: i32, i: i32, name: slint::SharedString| a.fx_apply_preset(s, i, &name));
+        fx!(on_save_preset, |a, s: i32, i: i32, name: slint::SharedString| a.fx_save_preset(s, i, &name));
+        g.on_presets(|kind| app::fx_preset_names(&kind));
+    }
+
     // Files dragged in from the Finder.
     {
         let (app, w, o) = (app.clone(), w.clone(), o.clone());
