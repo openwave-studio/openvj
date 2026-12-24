@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Instant;
 
 use openvj_audio::AudioOutput;
 use openvj_audio::mixer::{Pcm, Voice, pan_gains};
@@ -132,8 +133,9 @@ impl ClipSound {
 
     /// Sends this frame's sounding clips to the output. `prefetch` is decoded ahead (the
     /// selected clip), so it sounds the moment it is launched. `master_db` is the
-    /// composition's volume.
-    pub fn update(&mut self, sounding: &[Sounding], prefetch: Option<&Path>, master_db: f32, now: f64) {
+    /// composition's volume. `at` is the instant the clips were at the positions in
+    /// `sounding`, which happened at `now` on the composition clock.
+    pub fn update(&mut self, sounding: &[Sounding], prefetch: Option<&Path>, master_db: f32, now: f64, at: Instant) {
         while let Ok((path, result)) = self.done_rx.try_recv() {
             self.decoding = self.decoding.saturating_sub(1);
             let track = match result {
@@ -167,6 +169,7 @@ impl ClipSound {
                 id: s.clip_id.0,
                 pcm: pcm.clone(),
                 secs: s.secs,
+                at,
                 rate: s.rate,
                 gain: pan_gains(s.gain, s.pan),
                 looping: s.looping,

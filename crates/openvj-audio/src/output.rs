@@ -113,7 +113,7 @@ where
             let frames = data.len() / channels;
             stereo.clear();
             stereo.resize(frames * 2, 0.0);
-            mixer.render(&mut stereo);
+            mixer.render(&mut stereo, std::time::Instant::now());
             for (out, lr) in data.chunks_mut(channels).zip(stereo.chunks(2)) {
                 let (l, r) = ((lr[0] * master).clamp(-1.0, 1.0), (lr[1] * master).clamp(-1.0, 1.0));
                 match out.len() {

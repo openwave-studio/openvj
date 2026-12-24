@@ -955,7 +955,8 @@ impl App {
             ClipSource::Video { path } => Some(c.audio.file.clone().unwrap_or_else(|| path.clone())),
             _ => None,
         });
-        self.sound.update(&sounding, prefetch.as_deref(), self.comp.volume_db, now);
+        let at = self.clock + std::time::Duration::from_secs_f64(now);
+        self.sound.update(&sounding, prefetch.as_deref(), self.comp.volume_db, now, at);
         if std::mem::take(&mut self.sound.dirty) {
             self.props_dirty = true;
         }
@@ -4158,7 +4159,13 @@ fn random_seed() -> u32 {
 fn volume_row(index: usize, db: f32) -> ParamData {
     use openvj_core::{MAX_DB, MIN_DB};
     let span = MAX_DB - MIN_DB;
-    let label = if db <= MIN_DB { "−∞ dB".to_owned() } else { format!("{db:+.1} dB") };
+    let label = if db <= MIN_DB {
+        "−∞ dB".to_owned()
+    } else if db == 0.0 {
+        "0 dB".to_owned()
+    } else {
+        format!("{db:+.1} dB")
+    };
     fixed_row(index, "Volume", (db - MIN_DB) / span, -MIN_DB / span, label)
 }
 
