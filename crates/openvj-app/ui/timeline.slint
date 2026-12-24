@@ -30,8 +30,9 @@ export global Timeline {
     pure public function clock(pos: float) -> string {
         let secs = max(0, pos * root.length);
         let m = floor(secs / 60);
-        let s = secs - m * 60;
-        (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + round(s * 10) / 10
+        let tenths = floor((secs - m * 60) * 10);
+        let s = floor(tenths / 10);
+        (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s + "." + mod(tenths, 10)
     }
 }
 

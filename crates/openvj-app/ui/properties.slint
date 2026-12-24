@@ -704,8 +704,6 @@ export component PropertiesPanel inherits Rectangle {
                         clicked => { root.clip-synced-picked(true); }
                     }
                 }
-                // Resolume's clip timeline: In/Out points, scrubbing and Cue Points.
-                if Timeline.shown: ClipTimeline { }
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
@@ -732,6 +730,8 @@ export component PropertiesPanel inherits Rectangle {
                         text: "SOURCE & PLAYBACK";
                         height: 14px;
                     }
+                    // Resolume's clip timeline: In/Out points, scrubbing and Cue Points.
+                    if Timeline.shown: ClipTimeline { }
                     for p in root.clip-params: ModParam {
                         data: p;
                         set(i, v) => { root.param-set(Scope.clip, 0, i, v); }
