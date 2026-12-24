@@ -96,14 +96,19 @@ impl Composition {
 }
 
 /// Where `p` is in `clip` now, and how fast that moves. The rate is measured over a short
-/// step ahead, or behind when the step ahead wraps round the clip's end.
+/// step ahead, or behind when the step ahead jumps (the loop wraps round, or out point
+/// back to in point) while the step behind doesn't. Right after a launch there is no step
+/// behind, and right after a jump the step behind spans it, so the step ahead is used.
 fn position_and_rate(p: &Playing, clip: &Clip, now: f64, beat: f64, beats_per_sec: f64) -> (f64, f64) {
     let at = |dt: f64| p.time(clip, now + dt, beat + dt * beats_per_sec).secs;
     let secs = at(0.0);
-    let ahead = at(RATE_STEP);
-    let wrapped = clip.length().is_some_and(|len| (ahead - secs).abs() > len / 2.0);
-    let rate = if wrapped { (secs - at(-RATE_STEP)) / RATE_STEP } else { (ahead - secs) / RATE_STEP };
-    (secs, rate)
+    let ahead = (at(RATE_STEP) - secs) / RATE_STEP;
+    if now - p.started_at < RATE_STEP {
+        return (secs, ahead);
+    }
+    let behind = (secs - at(-RATE_STEP)) / RATE_STEP;
+    let jumps_ahead = ahead.abs() > 4.0 * behind.abs() + 0.5;
+    (secs, if jumps_ahead { behind } else { ahead })
 }
 
 #[cfg(test)]
