@@ -43,6 +43,14 @@ MIDI mappings SHALL be saved with the composition and carry over to New.
 - **WHEN** the VJ chooses New
 - **THEN** the MIDI mappings stay
 
+### Requirement: Cue jump target
+A MIDI note or button SHALL be mappable to "Jump to cue N" on a layer (N from 1 to 8), which triggers that cue point on the clip the layer plays. It can be learned in MIDI map mode like other layer buttons.
+
+#### Scenario: Pads jump to cues
+- **GIVEN** pads mapped to cues 1 to 8 on layer 1, and layer 1 playing a video clip with cues set
+- **WHEN** pad 5 is pressed
+- **THEN** that clip jumps to its cue 5
+
 ### Requirement: Clip, group and Transform targets
 Mappings SHALL be able to drive a clip's speed, generator parameters, Transform and effect parameters, mix and bypass; a group's opacity, bypass, solo and effect parameters, mix and bypass; and a layer's Transform. A clip is named by its slot or as the clip playing on a layer (or the selected layer). These match Resolume's clip, group and Transform shortcuts.
 

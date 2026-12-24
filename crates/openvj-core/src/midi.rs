@@ -178,6 +178,12 @@ pub enum MidiTarget {
     LayerNextClip {
         layer: LayerRef,
     },
+    /// Triggers cue point `cue` (0-based, below [`crate::CUE_COUNT`]) on the clip the layer
+    /// plays: jumps there, or sets it at the playhead if it isn't set yet.
+    LayerCue {
+        layer: LayerRef,
+        cue: usize,
+    },
     LayerPrevClip {
         layer: LayerRef,
     },
@@ -358,6 +364,7 @@ impl MidiTarget {
             MidiTarget::LayerBypass { layer: LayerRef::Index(l) } => format!("bypass:{l}"),
             MidiTarget::LayerSolo { layer: LayerRef::Index(l) } => format!("solo:{l}"),
             MidiTarget::LayerClear { layer: LayerRef::Index(l) } => format!("clear:{l}"),
+            MidiTarget::LayerCue { layer: LayerRef::Index(l), cue } => format!("cue:{l}:{cue}"),
             MidiTarget::ClipLaunch { layer, column } => format!("clip:{layer}:{column}"),
             MidiTarget::ColumnLaunch { column } => format!("column:{column}"),
             MidiTarget::EffectParam { effect, param } => format!("fx:{}:{param}", chain(effect)?),
@@ -390,6 +397,7 @@ impl MidiTarget {
             ("bypass", 2) => MidiTarget::LayerBypass { layer: layer()? },
             ("solo", 2) => MidiTarget::LayerSolo { layer: layer()? },
             ("clear", 2) => MidiTarget::LayerClear { layer: layer()? },
+            ("cue", 3) => MidiTarget::LayerCue { layer: layer()?, cue: num(2).filter(|&c| c < crate::CUE_COUNT)? },
             ("clip", 3) => MidiTarget::ClipLaunch { layer: num(1)?, column: num(2)? },
             ("column", 2) => MidiTarget::ColumnLaunch { column: num(1)? },
             ("fx", 4) => MidiTarget::EffectParam { effect: effect()?, param: num(3)? },
@@ -771,6 +779,13 @@ pub fn apply_midi(comp: &mut Composition, action: MidiAction, now: f64, selected
             let forward = matches!(action.target, MidiTarget::LayerNextClip { .. });
             let Some(col) = step_clip(comp, l, forward) else { return Ignored };
             comp.trigger(l, col, now);
+        }
+        MidiTarget::LayerCue { layer, cue } => {
+            let Some(l) = layer_of(layer) else { return Ignored };
+            if comp.layers[l].playing_column().is_none() {
+                return Ignored;
+            }
+            comp.trigger_layer_cue(l, cue, now);
         }
         MidiTarget::ClipLaunch { layer, column } => {
             if comp.clip(layer, column).is_none() {
@@ -1293,6 +1308,7 @@ mod tests {
             MidiTarget::LayerBypass { layer: LayerRef::Index(0) },
             MidiTarget::LayerSolo { layer: LayerRef::Index(1) },
             MidiTarget::LayerClear { layer: LayerRef::Index(2) },
+            MidiTarget::LayerCue { layer: LayerRef::Index(1), cue: 7 },
             MidiTarget::ClipLaunch { layer: 1, column: 4 },
             MidiTarget::ColumnLaunch { column: 5 },
             MidiTarget::EffectParam { effect: fx(None), param: 1 },
@@ -1304,6 +1320,7 @@ mod tests {
             assert_eq!(MidiTarget::from_ui_id(&id), Some(t), "{id}");
         }
         assert_eq!(MidiTarget::LayerOpacity { layer: LayerRef::Selected }.ui_id(), None);
+        assert_eq!(MidiTarget::from_ui_id("cue:0:8"), None, "only 8 cues");
         assert_eq!(MidiTarget::from_ui_id("clip:1"), None);
         assert_eq!(MidiTarget::from_ui_id("nope"), None);
     }

@@ -663,6 +663,21 @@ fn main() -> Result<()> {
         });
     }
     {
+        // The Clip tab's timeline: In/Out, scrubbing and cue points.
+        let g = ui.global::<Timeline>();
+        macro_rules! tl {
+            ($setter:ident, |$a:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+                let (app, w, o) = (app.clone(), w.clone(), o.clone());
+                g.$setter(move |$($arg: $ty),*| with_app(&app, &w, &o, |$a| $body));
+            }};
+        }
+        tl!(on_range, |a, from: f32, to: f32| a.timeline_range(from, to));
+        tl!(on_scrub, |a, at: f32| a.timeline_scrub(at));
+        tl!(on_cue_set, |a, i: i32| a.cue_set(i.max(0) as usize));
+        tl!(on_cue_jump, |a, i: i32| a.cue_jump(i.max(0) as usize));
+        tl!(on_cue_clear, |a, i: i32| a.cue_clear(i.max(0) as usize));
+    }
+    {
         let g = ui.global::<Pl>();
         let (app, w, o) = (app.clone(), w.clone(), o.clone());
         let (app2, w2, o2) = (app.clone(), w.clone(), o.clone());

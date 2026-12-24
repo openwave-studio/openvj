@@ -384,7 +384,23 @@ pub struct Clip {
     /// How launching the clip behaves.
     #[serde(default, skip_serializing_if = "is_default")]
     pub trigger: TriggerStyle,
+    /// In point, in seconds into the video file: playback starts here. `None` = the start.
+    /// Only videos use it, like Resolume's In/Out points on the clip timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_secs: Option<f64>,
+    /// Out point, in seconds into the video file: playback ends or loops here. `None` = the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_secs: Option<f64>,
+    /// Cue points, in seconds into the video file, like Resolume's clip Cue Points.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub cues: [Option<f64>; CUE_COUNT],
 }
+
+/// Cue points per clip.
+pub const CUE_COUNT: usize = 8;
+
+/// The shortest In..Out range, in seconds.
+pub const MIN_RANGE_SECS: f64 = 0.05;
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
@@ -439,7 +455,45 @@ impl Clip {
             macros: Vec::new(),
             autopilot: Autopilot::Off,
             trigger: TriggerStyle::Normal,
+            in_secs: None,
+            out_secs: None,
+            cues: [None; CUE_COUNT],
         }
+    }
+
+    /// Whether the clip has a timeline with In/Out and cue points: a video whose length is known.
+    pub fn has_timeline(&self) -> bool {
+        matches!(self.source, ClipSource::Video { .. }) && self.length().is_some()
+    }
+
+    /// The part of the clip that plays, as (in, out) in seconds into the media. Without In/Out
+    /// points, or for clips other than videos, the whole clip. `None` without a length.
+    pub fn range(&self) -> Option<(f64, f64)> {
+        let len = self.length()?;
+        if !matches!(self.source, ClipSource::Video { .. }) {
+            return Some((0.0, len));
+        }
+        let min = MIN_RANGE_SECS.min(len);
+        let start = self.in_secs.unwrap_or(0.0).clamp(0.0, len - min);
+        let end = self.out_secs.unwrap_or(len).clamp(start + min, len);
+        Some((start, end))
+    }
+
+    /// Sets the In and Out points (seconds into the media), keeping them in order and inside
+    /// the clip. A point at the media's start or end is stored as unset.
+    pub fn set_range(&mut self, start: f64, end: f64) {
+        let Some(len) = self.length() else { return };
+        let min = MIN_RANGE_SECS.min(len);
+        let start = start.clamp(0.0, len - min);
+        let end = end.clamp(start + min, len);
+        self.in_secs = (start > 1e-6).then_some(start);
+        self.out_secs = (end < len - 1e-6).then_some(end);
+    }
+
+    /// Where `secs` (seconds into the media) falls in the In..Out range, as a pass fraction 0..1.
+    pub fn pass_at(&self, secs: f64) -> Option<f64> {
+        let (start, end) = self.range()?;
+        Some(((secs - start) / (end - start)).clamp(0.0, 1.0))
     }
 
     /// The clip's length at normal speed, in seconds, or `None` for a live input or a video
@@ -456,21 +510,30 @@ impl Clip {
     /// Passes through the clip after playing for `secs` seconds, or `beats` beats (1.0 = one
     /// full length), or `None` for a clip without a length (live inputs).
     pub fn passes(&self, secs: f64, beats: f64) -> Option<f64> {
-        let len = self.length()?;
+        let (start, end) = self.range()?;
+        let len = end - start;
         Some(match self.sync_beats {
             Some(b) if b > 0.0 => beats / b as f64,
             _ => secs * self.speed as f64 / len,
         })
     }
 
-    /// Where the clip is after playing for `secs` seconds, or `beats` beats.
+    /// Where the clip is after playing for `secs` seconds, or `beats` beats. `secs` in the
+    /// result is seconds into the media, so it starts at the In point.
     pub fn time_at(&self, secs: f64, beats: f64) -> ClipTime {
+        self.time_from(0.0, secs, beats)
+    }
+
+    /// Like [`time_at`](Self::time_at), for playback that started `start` passes in (a cue
+    /// jump or a scrub).
+    pub fn time_from(&self, start: f64, secs: f64, beats: f64) -> ClipTime {
         let speed = self.speed as f64;
-        let (Some(len), Some(cycles)) = (self.length(), self.passes(secs, beats)) else {
+        let (Some((from, to)), Some(cycles)) = (self.range(), self.passes(secs, beats)) else {
             return ClipTime { secs: secs.max(0.0) * speed, ended: false };
         };
         let wrap = !self.source.is_generator();
-        position(self.play_mode, cycles, beats, len, wrap, self.id.0)
+        let t = position(self.play_mode, start + cycles, beats, to - from, wrap, self.id.0);
+        ClipTime { secs: from + t.secs, ..t }
     }
 }
 
@@ -608,16 +671,35 @@ pub struct Playing {
     pub started_beat: f64,
     /// Opacity from the launch: a Piano clip's note velocity, otherwise 1.
     pub gain: f32,
+    /// Passes added to the elapsed time, so a cue jump or scrub moves the playhead without
+    /// restarting the launch clocks (modulation and autopilot keep their beat grid).
+    pub start: f64,
 }
 
 impl Playing {
     pub fn new(clip_id: ClipId, started_at: f64, started_beat: f64) -> Self {
-        Self { clip_id, started_at, started_beat, gain: 1.0 }
+        Self { clip_id, started_at, started_beat, gain: 1.0, start: 0.0 }
     }
 
     /// How far into `clip` this playback is at `now` / `beat`.
     pub fn time(&self, clip: &Clip, now: f64, beat: f64) -> ClipTime {
-        clip.time_at(now - self.started_at, beat - self.started_beat)
+        clip.time_from(self.start, now - self.started_at, beat - self.started_beat)
+    }
+
+    /// Passes through `clip` since launch, counting the jump offset.
+    pub fn passes(&self, clip: &Clip, now: f64, beat: f64) -> Option<f64> {
+        Some(self.start + clip.passes(now - self.started_at, beat - self.started_beat)?)
+    }
+
+    /// Moves the playhead to `secs` (seconds into the media, kept inside In..Out) at `now`.
+    pub fn seek(&mut self, clip: &Clip, secs: f64, now: f64, beat: f64) {
+        let (Some(at), Some(passes)) =
+            (clip.pass_at(secs), clip.passes(now - self.started_at, beat - self.started_beat))
+        else {
+            return;
+        };
+        // Stay just inside the end so Play once doesn't end on a jump to the Out point.
+        self.start = at.min(1.0 - 1e-6) - passes;
     }
 }
 
@@ -786,7 +868,7 @@ impl Layer {
         if clip.autopilot == Autopilot::Off {
             return false;
         }
-        let Some(passes) = clip.passes(now - p.started_at, beat - p.started_beat) else { return false };
+        let Some(passes) = p.passes(clip, now, beat) else { return false };
         if passes < 1.0 {
             return false;
         }
@@ -797,7 +879,7 @@ impl Layer {
         // A beat-synced clip ends on an exact beat; start the next one there so the set stays
         // on the grid.
         let started_beat = match clip.sync_beats {
-            Some(b) if b > 0.0 => p.started_beat + b as f64,
+            Some(b) if b > 0.0 => p.started_beat + (1.0 - p.start) * b as f64,
             _ => beat,
         };
         let Some(next) = self.clips[col].as_ref().map(|c| c.id) else { return false };
@@ -1320,6 +1402,64 @@ impl Composition {
         }
     }
 
+    /// Where the clip in a slot is now, in seconds into its media, if it is playing.
+    pub fn playhead(&self, layer: usize, col: usize, now: f64) -> Option<f64> {
+        let clip = self.clip(layer, col)?;
+        let p = self.layers[layer].active.filter(|p| p.clip_id == clip.id)?;
+        Some(p.time(clip, now, self.beat_at(now)).secs)
+    }
+
+    /// Moves the playing clip in a slot to `secs` into its media (scrubbing the timeline).
+    /// Does nothing if the clip isn't playing.
+    pub fn seek(&mut self, layer: usize, col: usize, secs: f64, now: f64) {
+        let beat = self.beat_at(now);
+        let Some(clip) = self.layers.get(layer).and_then(|l| l.clips.get(col)?.as_ref()) else { return };
+        let l = &self.layers[layer];
+        let Some(mut p) = l.active.filter(|p| p.clip_id == clip.id) else { return };
+        p.seek(clip, secs, now, beat);
+        self.layers[layer].active = Some(p);
+    }
+
+    /// Sets a cue point of the clip in a slot at its playhead, or at its In point if it isn't
+    /// playing.
+    pub fn set_cue(&mut self, layer: usize, col: usize, cue: usize, now: f64) {
+        let at = self.playhead(layer, col, now);
+        let Some(clip) = self.clip_mut(layer, col).filter(|c| c.has_timeline() && cue < CUE_COUNT) else { return };
+        let at = at.or_else(|| clip.range().map(|r| r.0)).unwrap_or(0.0);
+        clip.cues[cue] = Some(at);
+    }
+
+    pub fn clear_cue(&mut self, layer: usize, col: usize, cue: usize) {
+        if let Some(c) = self.clip_mut(layer, col).and_then(|c| c.cues.get_mut(cue)) {
+            *c = None;
+        }
+    }
+
+    /// Triggers a cue point of the clip in a slot, as Resolume does: a set cue jumps there,
+    /// launching the clip if it isn't playing; an unset cue is set at the playhead.
+    /// Returns whether a cue was set (so the caller can save the change).
+    pub fn trigger_cue(&mut self, layer: usize, col: usize, cue: usize, now: f64) -> bool {
+        let Some(clip) = self.clip(layer, col).filter(|c| c.has_timeline() && cue < CUE_COUNT) else { return false };
+        let Some(at) = clip.cues[cue] else {
+            self.set_cue(layer, col, cue, now);
+            return true;
+        };
+        let id = clip.id;
+        let beat = self.beat_at(now);
+        let l = &mut self.layers[layer];
+        if !l.active.is_some_and(|p| p.clip_id == id) {
+            l.launch(id, now, beat);
+        }
+        self.seek(layer, col, at, now);
+        false
+    }
+
+    /// Triggers a cue point on whatever clip a layer plays (MIDI "Jump to cue N").
+    pub fn trigger_layer_cue(&mut self, layer: usize, cue: usize, now: f64) -> bool {
+        let Some(col) = self.layers.get(layer).and_then(|l| l.playing_column()) else { return false };
+        self.trigger_cue(layer, col, cue, now)
+    }
+
     /// Launches every clip in a column. Layers with an empty slot in that column are cleared.
     pub fn trigger_column(&mut self, col: usize, now: f64) {
         if col >= self.columns.len() {
@@ -1831,6 +1971,126 @@ mod tests {
         c.trigger(0, 0, 0.0);
         let t = c.layers[0].frame(3.0, 0.0).unwrap().incoming.unwrap().1;
         assert!((t - 2.0).abs() < 1e-9, "6 s of media wraps to 2 s, got {t}");
+    }
+
+    fn trimmed(media: f64, from: f64, to: f64) -> Composition {
+        let mut c = Composition::new(640, 360, 1, 1);
+        c.bpm = 120.0;
+        c.set_clip(0, 0, video());
+        let clip = c.clip_mut(0, 0).unwrap();
+        clip.media_secs = Some(media);
+        clip.set_range(from, to);
+        c
+    }
+
+    fn at(c: &Composition, now: f64) -> f64 {
+        c.layers[0].frame(now, c.beat_at(now)).unwrap().incoming.unwrap().1
+    }
+
+    #[test]
+    fn in_and_out_points_trim_a_loop() {
+        let mut c = trimmed(20.0, 4.0, 12.0);
+        c.trigger(0, 0, 0.0);
+        assert!((at(&c, 0.0) - 4.0).abs() < 1e-9, "starts at the In point");
+        assert!((at(&c, 7.0) - 11.0).abs() < 1e-9);
+        assert!((at(&c, 9.0) - 5.0).abs() < 1e-9, "loops back to the In point");
+    }
+
+    #[test]
+    fn bounce_stays_inside_the_range() {
+        let mut c = trimmed(20.0, 2.0, 6.0);
+        c.clip_mut(0, 0).unwrap().play_mode = PlayMode::Bounce;
+        c.trigger(0, 0, 0.0);
+        assert!((at(&c, 5.0) - 5.0).abs() < 1e-9, "one second back from the Out point");
+        assert!((at(&c, 9.0) - 3.0).abs() < 1e-9, "forward again");
+    }
+
+    #[test]
+    fn beat_sync_fits_the_range_to_the_beats() {
+        let mut c = trimmed(20.0, 3.0, 9.0);
+        c.clip_mut(0, 0).unwrap().sync_beats = Some(8.0);
+        c.trigger(0, 0, 0.0);
+        // 8 beats at 120 BPM = 4 s for the 6 s range, so 1 s in is 1.5 s past the In point.
+        assert!((at(&c, 1.0) - 4.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_range_keeps_points_in_order_and_unsets_the_ends() {
+        let c = trimmed(10.0, 0.0, 10.0);
+        let clip = c.clip(0, 0).unwrap();
+        assert_eq!((clip.in_secs, clip.out_secs), (None, None));
+        let mut c = trimmed(10.0, 8.0, 3.0);
+        let clip = c.clip_mut(0, 0).unwrap();
+        let (a, b) = clip.range().unwrap();
+        assert!(a == 8.0 && (b - 8.05).abs() < 1e-9, "out can't go before in: {a} {b}");
+        clip.set_range(-5.0, 50.0);
+        assert_eq!(clip.range(), Some((0.0, 10.0)));
+    }
+
+    #[test]
+    fn cues_set_at_the_playhead_and_jump() {
+        let mut c = trimmed(20.0, 0.0, 20.0);
+        c.trigger(0, 0, 0.0);
+        // An unset cue is set where the playhead is.
+        assert!(c.trigger_cue(0, 0, 2, 3.0));
+        assert_eq!(c.clip(0, 0).unwrap().cues[2], Some(3.0));
+        // Later, triggering it jumps back there and plays on.
+        assert!(!c.trigger_cue(0, 0, 2, 10.0));
+        assert!((at(&c, 10.0) - 3.0).abs() < 1e-9);
+        assert!((at(&c, 11.5) - 4.5).abs() < 1e-9);
+        // The launch clock is untouched, so modulation keeps its grid.
+        assert_eq!(c.layers[0].active.unwrap().started_at, 0.0);
+    }
+
+    #[test]
+    fn a_cue_launches_a_stopped_clip_from_there() {
+        let mut c = trimmed(60.0, 0.0, 60.0);
+        c.clip_mut(0, 0).unwrap().cues[0] = Some(30.0);
+        c.trigger_cue(0, 0, 0, 5.0);
+        assert!((at(&c, 5.0) - 30.0).abs() < 1e-9);
+        assert!((at(&c, 6.0) - 31.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cue_outside_the_range_lands_on_the_nearest_point() {
+        let mut c = trimmed(20.0, 10.0, 15.0);
+        c.clip_mut(0, 0).unwrap().cues[1] = Some(4.0);
+        c.trigger_cue(0, 0, 1, 0.0);
+        assert!((at(&c, 0.0) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn play_once_ends_a_pass_after_a_jump() {
+        let mut c = trimmed(10.0, 0.0, 10.0);
+        c.clip_mut(0, 0).unwrap().play_mode = PlayMode::OnceClear;
+        c.trigger(0, 0, 0.0);
+        c.seek(0, 0, 8.0, 1.0);
+        c.tick(2.0, c.beat_at(2.0));
+        assert!(c.layers[0].active.is_some(), "still 1 s to go");
+        c.tick(3.5, c.beat_at(3.5));
+        assert!(c.layers[0].active.is_none(), "cleared at the end");
+    }
+
+    #[test]
+    fn layer_cue_acts_on_the_playing_clip() {
+        let mut c = trimmed(20.0, 0.0, 20.0);
+        c.clip_mut(0, 0).unwrap().cues[4] = Some(12.0);
+        assert!(!c.trigger_layer_cue(0, 4, 0.0), "nothing playing: nothing happens");
+        assert!(c.layers[0].active.is_none());
+        c.trigger(0, 0, 0.0);
+        c.trigger_layer_cue(0, 4, 1.0);
+        assert!((at(&c, 1.0) - 12.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn in_out_and_cues_survive_save_and_old_files_load() {
+        let mut c = trimmed(20.0, 2.0, 9.0);
+        c.clip_mut(0, 0).unwrap().cues[3] = Some(5.0);
+        let back: Composition = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let clip = back.clip(0, 0).unwrap();
+        assert_eq!((clip.in_secs, clip.out_secs, clip.cues[3]), (Some(2.0), Some(9.0), Some(5.0)));
+        let plain = serde_json::to_string(&trimmed(20.0, 0.0, 20.0)).unwrap();
+        assert!(!plain.contains("cues") && !plain.contains("in_secs"), "unset values aren't saved");
     }
 
     #[test]

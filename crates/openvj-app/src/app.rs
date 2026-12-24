@@ -34,7 +34,7 @@ use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, LayerData,
     Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
-    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer,
+    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, Timeline,
 };
 
 // The output mapping window's side of the app.
@@ -1246,6 +1246,7 @@ impl App {
             self.sync_player(ui);
         }
         self.sync_player_time(ui);
+        self.sync_timeline(ui);
         let selected = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.name.clone());
         ui.set_selected_clip_name(selected.unwrap_or_default().into());
     }
@@ -1976,6 +1977,80 @@ impl App {
             let now = self.now();
             self.comp.trigger(l, c, now);
             self.grid_dirty = true;
+        }
+    }
+
+    /// The selected clip's timeline (In/Out, playhead, cues), every frame.
+    fn sync_timeline(&mut self, ui: &MainWindow) {
+        let g = ui.global::<Timeline>();
+        let now = self.now();
+        let clip = self.selected.and_then(|(l, c)| Some((l, c, self.comp.clip(l, c).filter(|c| c.has_timeline())?)));
+        let Some((l, c, clip)) = clip else {
+            if g.get_shown() {
+                g.set_shown(false);
+            }
+            return;
+        };
+        let len = clip.length().unwrap_or(1.0);
+        let (from, to) = clip.range().unwrap_or((0.0, len));
+        let pos = |secs: f64| (secs / len).clamp(0.0, 1.0) as f32;
+        let playhead = self.comp.playhead(l, c, now).map_or(-1.0, pos);
+        let cues: Vec<f32> = clip.cues.iter().map(|q| q.map_or(-1.0, pos)).collect();
+        if !g.get_shown() {
+            g.set_shown(true);
+        }
+        if g.get_length() != len as f32 {
+            g.set_length(len as f32);
+        }
+        if g.get_in_pos() != pos(from) || g.get_out_pos() != pos(to) {
+            g.set_in_pos(pos(from));
+            g.set_out_pos(pos(to));
+        }
+        if (g.get_playhead() - playhead).abs() > 1e-4 {
+            g.set_playhead(playhead);
+        }
+        if g.get_cues().iter().ne(cues.iter().copied()) {
+            g.set_cues(ModelRc::new(VecModel::from(cues)));
+        }
+        if g.get_layer() != l as i32 {
+            g.set_layer(l as i32);
+        }
+    }
+
+    /// Drags the selected clip's In and Out points (0..1 through the file).
+    pub fn timeline_range(&mut self, from: f32, to: f32) {
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
+            let Some(len) = clip.length() else { return };
+            clip.set_range(from as f64 * len, to as f64 * len);
+        }
+    }
+
+    /// Scrubs the selected clip, if it is playing.
+    pub fn timeline_scrub(&mut self, at: f32) {
+        let Some((l, c)) = self.selected else { return };
+        let Some(len) = self.comp.clip(l, c).and_then(|c| c.length()) else { return };
+        let now = self.now();
+        self.comp.seek(l, c, at as f64 * len, now);
+    }
+
+    pub fn cue_set(&mut self, cue: usize) {
+        if let Some((l, c)) = self.selected {
+            let now = self.now();
+            self.comp.set_cue(l, c, cue, now);
+        }
+    }
+
+    pub fn cue_jump(&mut self, cue: usize) {
+        if let Some((l, c)) = self.selected {
+            let now = self.now();
+            self.comp.trigger_cue(l, c, cue, now);
+            self.grid_dirty = true;
+        }
+    }
+
+    pub fn cue_clear(&mut self, cue: usize) {
+        if let Some((l, c)) = self.selected {
+            self.comp.clear_cue(l, c, cue);
         }
     }
 
@@ -2905,7 +2980,8 @@ impl App {
                 MidiTarget::LayerOpacity { layer: LayerRef::Index(l) }
                 | MidiTarget::LayerBypass { layer: LayerRef::Index(l) }
                 | MidiTarget::LayerSolo { layer: LayerRef::Index(l) }
-                | MidiTarget::LayerClear { layer: LayerRef::Index(l) } => l < n_layers,
+                | MidiTarget::LayerClear { layer: LayerRef::Index(l) }
+                | MidiTarget::LayerCue { layer: LayerRef::Index(l), .. } => l < n_layers,
                 MidiTarget::ClipLaunch { layer, column } => self.comp.clip(layer, column).is_some(),
                 MidiTarget::ColumnLaunch { column } => column < self.comp.columns.len(),
                 MidiTarget::GroupBypass { group } | MidiTarget::GroupSolo { group } => group < self.comp.groups.len(),
@@ -4447,6 +4523,7 @@ fn describe_target(comp: &Composition, target: MidiTarget) -> String {
         MidiTarget::LayerBypass { layer: r } => format!("{} bypass", layer(r)),
         MidiTarget::LayerSolo { layer: r } => format!("{} solo", layer(r)),
         MidiTarget::LayerClear { layer: r } => format!("Clear {}", layer(r)),
+        MidiTarget::LayerCue { layer: r, cue } => format!("Cue {} on {}", cue + 1, layer(r)),
         MidiTarget::ClipLaunch { layer, column } => {
             let name = comp.clip(layer, column).map(|c| c.name.clone()).unwrap_or_default();
             format!("Launch {name} ({}, column {})", layer_name(layer), column + 1)
