@@ -52,7 +52,7 @@ export global FxMenu {
     }
 }
 
-component Item inherits Rectangle {
+export component Item inherits Rectangle {
     in property <string> text;
     in property <string> shortcut;
     in property <bool> enabled: true;
@@ -94,7 +94,7 @@ component Heading inherits Text {
     vertical-alignment: bottom;
 }
 
-component Line inherits Rectangle {
+export component Line inherits Rectangle {
     height: 7px;
     Rectangle {
         y: 3px;
@@ -103,7 +103,7 @@ component Line inherits Rectangle {
     }
 }
 
-component Panel inherits Rectangle {
+export component Panel inherits Rectangle {
     background: Theme.raised;
     border-width: 1px;
     border-color: Theme.border;
