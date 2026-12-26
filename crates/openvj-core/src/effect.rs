@@ -253,6 +253,29 @@ impl Effect {
         fx
     }
 
+    /// A copy with its own GPU state (feedback buffers), for paste and duplicate.
+    pub fn duplicate(&self) -> Self {
+        Self { uid: next_uid(), ..self.clone() }
+    }
+
+    /// Takes another effect's values, mappings, mix and bypass. Does nothing (and returns
+    /// false) when it is a different type. Channels missing from `from` keep their value.
+    pub fn apply_settings(&mut self, from: &Effect) -> bool {
+        if from.kind != self.kind {
+            return false;
+        }
+        self.enabled = from.enabled;
+        self.mix = from.mix;
+        self.params.extend(from.params.iter().map(|(k, p)| (k.clone(), *p)));
+        true
+    }
+
+    /// Every channel back to its default, nothing mapped, enabled and fully mixed.
+    pub fn reset(&mut self) {
+        let uid = self.uid;
+        *self = Self { uid, ..Self::new(&self.kind) };
+    }
+
     /// Its type, or `None` when the effect file isn't available.
     pub fn ty(&self) -> Option<Arc<EffectType>> {
         let lib = library();
@@ -511,6 +534,27 @@ mod tests {
         assert_eq!(lib.for_resolume("EdgeDetectionEffect").unwrap().id(), "edges");
         assert_eq!(lib.for_resolume("Acuarela").unwrap().id(), "acuarela");
         assert!(lib.for_resolume("Bendoscope").is_none());
+    }
+
+    #[test]
+    fn duplicate_apply_and_reset() {
+        let mut a = Effect::new("blur");
+        a.params.get_mut("radius").unwrap().value = 0.9;
+        a.mix.value = 0.4;
+        let b = a.duplicate();
+        assert_eq!(a, b);
+        assert_ne!(a.uid, b.uid, "a pasted effect has its own feedback buffers");
+
+        let mut c = Effect::new("blur");
+        let uid = c.uid;
+        assert!(c.apply_settings(&a));
+        assert_eq!(c, a);
+        assert_eq!(c.uid, uid);
+        assert!(!Effect::new("invert").apply_settings(&a), "only the same type");
+
+        c.reset();
+        assert!(c.is_default());
+        assert_eq!(c.uid, uid);
     }
 
     #[test]
