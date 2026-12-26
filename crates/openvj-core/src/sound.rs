@@ -69,8 +69,9 @@ impl Composition {
             if layer_gain <= 0.0 {
                 continue;
             }
-            let incoming = layer.active.map(|p| (p, frame.mix));
-            let outgoing = layer.fade.and_then(|f| f.from).map(|p| (p, 1.0 - frame.mix));
+            // The transition's weights, so sound fades the way the picture does.
+            let incoming = layer.active.map(|p| (p, frame.weights.1));
+            let outgoing = layer.fade.and_then(|f| f.from).map(|p| (p, frame.weights.0));
             for (p, weight) in incoming.into_iter().chain(outgoing) {
                 let Some(clip) = layer.clip_by_id(p.clip_id) else { continue };
                 let ClipSource::Video { path } = &clip.source else { continue };
