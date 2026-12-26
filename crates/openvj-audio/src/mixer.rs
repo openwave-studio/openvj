@@ -254,7 +254,7 @@ impl Mixer {
             };
             let step = (h.target_rate + pull) * src_rate / out_rate;
             let mut gain = h.gain;
-            for frame in out.chunks_exact_mut(2) {
+            for frame in out.as_chunks_mut::<2>().0 {
                 gain.0 += (h.target_gain.0 - gain.0) * ramp;
                 gain.1 += (h.target_gain.1 - gain.1) * ramp;
                 if h.fade < h.fade_to {

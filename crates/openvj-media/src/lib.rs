@@ -177,8 +177,12 @@ pub fn decode_audio(path: &Path, rate: u32, max_secs: f64) -> Result<Option<Vec<
     if !out.status.success() && out.stdout.is_empty() {
         bail!("ffmpeg could not decode the sound: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    let samples =
-        out.stdout.chunks_exact(4).flat_map(|f| [i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]])]);
+    let samples = out
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|f| [i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]])]);
     Ok(Some(samples.collect()))
 }
 
