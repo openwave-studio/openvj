@@ -90,6 +90,8 @@ export struct CellData {
     loading: bool,
     error: bool,
     modulated: bool,
+    // Palette colour, 1-based; 0 for none.
+    color: int,
 }
 
 // A layer group's header row in the clip grid.
@@ -124,6 +126,8 @@ export struct LayerData {
     side: string,
     // Name of the layer's group, or "".
     group: string,
+    // Palette colour, 1-based; 0 for none.
+    color: int,
     // Shown as a thin row.
     folded: bool,
     // In a folded group: the layer has no row.
@@ -137,6 +141,8 @@ export struct LayerData {
 export struct ColumnData {
     name: string,
     active: bool,
+    // Palette colour, 1-based; 0 for none.
+    color: int,
 }
 
 export struct DeckData {

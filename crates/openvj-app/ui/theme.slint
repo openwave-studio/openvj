@@ -96,6 +96,11 @@ export global Theme {
         return self.text-faint;
     }
 
+    // The colours the grid menus offer for clips, layers and columns (1-based; 0 is none).
+    out property <[color]> palette: [#ff453a, #ff9f0a, #ffd60a, #30d158, #40c8e0, #0a84ff, #bf5af2, #ff6fb5];
+    public pure function palette-color(i: int) -> color {
+        return i >= 1 && i <= 8 ? root.palette[i - 1] : transparent;
+    }
     public pure function kind-color(kind: string) -> color {
         if (kind == "gen") { return self.gen; }
         if (kind == "image") { return self.image; }

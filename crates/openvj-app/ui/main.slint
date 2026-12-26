@@ -16,7 +16,8 @@ import { SynthesisLayout, SynthLayer, MediaTile } from "synthesis.slint";
 import { Lib, LibraryPanel, ExpandedLibrary } from "library.slint";
 import { Drag, DragSource } from "drag.slint";
 import { FxMenu } from "fx_menu.slint";
-export { MappingWindow, MapLayer, MapHandle, MapCorner, Lib, Disc, DiscParam, Drag, FxMenu }
+import { GridMenu, GridMenuPanel } from "grid_menu.slint";
+export { MappingWindow, MapLayer, MapHandle, MapCorner, Lib, Disc, DiscParam, Drag, FxMenu, GridMenu }
 
 export { Theme, Scope, BlendHeadings, ModNames, AudioLevels, Shadertoy, MilkPack, MidiLearn, Pl }
 
@@ -32,6 +33,11 @@ component ClipCell inherits Rectangle {
     callback pressed();
     callback released();
     callback right-clicked();
+    // Right-click also opens the slot's menu (GridMenu is already set).
+    callback menu();
+    // "<layer>:<column>" split for the menu.
+    in property <int> layer;
+    in property <int> column;
     // In a folded layer: a slim bar with the clip's name.
     in property <bool> folded;
 
@@ -58,7 +64,7 @@ component ClipCell inherits Rectangle {
             width: 3px;
             height: parent.height - 6px;
             border-radius: 1px;
-            background: root.data.error ? Theme.warn : Theme.kind-color(root.data.kind);
+            background: root.data.error ? Theme.warn : root.data.color > 0 ? Theme.palette-color(root.data.color) : Theme.kind-color(root.data.kind);
         }
         Text {
             x: 10px;
@@ -134,7 +140,12 @@ component ClipCell inherits Rectangle {
         }
         Rectangle {
             height: 20px;
-            background: root.data.playing ? Theme.playing.with-alpha(0.14) : Theme.panel-2;
+            background: root.data.playing ? Theme.playing.with-alpha(0.14) : root.data.color > 0 ? Theme.palette-color(root.data.color).with-alpha(0.28) : Theme.panel-2;
+            if root.data.color > 0: Rectangle {
+                x: 0;
+                width: 3px;
+                background: Theme.palette-color(root.data.color);
+            }
             Text {
                 x: 6px;
                 width: parent.width - 12px;
@@ -187,6 +198,8 @@ component ClipCell inherits Rectangle {
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
                     root.right-clicked();
+                    GridMenu.open("clip", root.layer, root.column, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    root.menu();
                 }
                 // Piano clips play while the button is held.
                 if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
@@ -253,6 +266,7 @@ component LayerStrip inherits Rectangle {
     callback solo();
     callback clear();
     callback fold();
+    callback menu();
     // Dropped from the browser or library: an effect goes on the layer, a source into
     // the layer's first empty slot.
     callback dropped(string, bool);
@@ -266,6 +280,19 @@ component LayerStrip inherits Rectangle {
 
     TouchArea {
         clicked => { root.select(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                GridMenu.open("layer", root.data.index, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu();
+            }
+        }
+    }
+    if root.data.color > 0: Rectangle {
+        x: root.data.group != "" ? 4px : 0;
+        width: 3px;
+        height: parent.height;
+        border-radius: 1px;
+        background: Theme.palette-color(root.data.color);
     }
     drop := DropArea {
         can-drop(e) => {
@@ -309,13 +336,28 @@ component LayerStrip inherits Rectangle {
                 border-radius: 4px;
                 background: root.data.live && !root.data.bypass ? Theme.playing : Theme.text-faint;
             }
-            Text {
+            if GridMenu.renaming != "layer:" + root.data.index: Text {
                 text: root.data.name;
-                color: root.data.bypass ? Theme.text-faint : Theme.text;
+                color: root.data.bypass ? Theme.text-faint : root.data.color > 0 ? Theme.palette-color(root.data.color) : Theme.text;
                 font-size: 12px;
                 font-weight: 600;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+            if GridMenu.renaming == "layer:" + root.data.index: LineEdit {
+                horizontal-stretch: 1;
+                height: 20px;
+                font-size: 11px;
+                text: root.data.name;
+                init => { self.focus(); self.select-all(); }
+                accepted(t) => { GridMenu.finish-rename("layer", root.data.index, t); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        GridMenu.renaming = "";
+                        return accept;
+                    }
+                    return reject;
+                }
             }
             if root.data.side != "": Rectangle {
                 width: 14px;
@@ -418,6 +460,7 @@ component GroupStrip inherits Rectangle {
     callback solo();
     callback clear();
     callback fold();
+    callback menu();
 
     width: Theme.strip-w;
     height: Theme.group-h;
@@ -428,6 +471,12 @@ component GroupStrip inherits Rectangle {
 
     TouchArea {
         clicked => { root.select(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                GridMenu.open("group", root.data.index, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu();
+            }
+        }
     }
     VerticalLayout {
         padding-left: 6px;
@@ -444,7 +493,7 @@ component GroupStrip inherits Rectangle {
                 tint: Theme.link;
                 clicked => { root.fold(); }
             }
-            Text {
+            if GridMenu.renaming != "group:" + root.data.index: Text {
                 horizontal-stretch: 1;
                 text: root.data.name;
                 color: root.data.bypass ? Theme.text-faint : Theme.link;
@@ -452,6 +501,21 @@ component GroupStrip inherits Rectangle {
                 font-weight: 700;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+            if GridMenu.renaming == "group:" + root.data.index: LineEdit {
+                horizontal-stretch: 1;
+                height: 20px;
+                font-size: 11px;
+                text: root.data.name;
+                init => { self.focus(); self.select-all(); }
+                accepted(t) => { GridMenu.finish-rename("group", root.data.index, t); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        GridMenu.renaming = "";
+                        return accept;
+                    }
+                    return reject;
+                }
             }
             Text {
                 text: root.data.layers + (root.data.layers == 1 ? " layer" : " layers");
@@ -643,6 +707,8 @@ component ClipGrid inherits Rectangle {
     callback group-clear(int);
     callback group-fold(int);
     callback group-column(int, int);
+    // A right-click set GridMenu; the window shows the menu.
+    callback menu();
     callback clear-all();
     callback add-layer();
     callback add-column();
@@ -685,9 +751,9 @@ component ClipGrid inherits Rectangle {
                 for col[c] in root.columns: Rectangle {
                     width: Theme.cell-w;
                     border-radius: Theme.radius-small;
-                    background: col-ta.pressed ? Theme.pressed : col.active ? Theme.accent.with-alpha(0.14) : col-ta.has-hover ? #1d1d20 : Theme.panel;
+                    background: col-ta.pressed ? Theme.pressed : col.active ? Theme.accent.with-alpha(0.14) : col.color > 0 ? Theme.palette-color(col.color).with-alpha(col-ta.has-hover ? 0.32 : 0.22) : col-ta.has-hover ? #1d1d20 : Theme.panel;
                     border-width: 1px;
-                    border-color: col.active ? Theme.accent : Theme.separator;
+                    border-color: col.active ? Theme.accent : col.color > 0 ? Theme.palette-color(col.color).with-alpha(0.7) : Theme.separator;
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
@@ -701,7 +767,7 @@ component ClipGrid inherits Rectangle {
                             commands: "M 0 0 L 7 4 L 0 8 Z";
                             fill: col.active ? Theme.accent : Theme.text-dim;
                         }
-                        Text {
+                        if GridMenu.renaming != "column:" + c: Text {
                             horizontal-stretch: 1;
                             text: col.name;
                             color: col.active ? Theme.accent : Theme.text;
@@ -720,6 +786,29 @@ component ClipGrid inherits Rectangle {
                     }
                     col-ta := TouchArea {
                         clicked => { root.column-clicked(c); }
+                        double-clicked => { GridMenu.renaming = "column:" + c; }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                                GridMenu.open("column", c, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                root.menu();
+                            }
+                        }
+                    }
+                    if GridMenu.renaming == "column:" + c: LineEdit {
+                        x: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        font-size: 11px;
+                        text: col.name;
+                        init => { self.focus(); self.select-all(); }
+                        accepted(t) => { GridMenu.finish-rename("column", c, t); }
+                        key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        GridMenu.renaming = "";
+                        return accept;
+                    }
+                    return reject;
+                }
                     }
                     MidiSpot {
                         x: 0;
@@ -756,6 +845,7 @@ component ClipGrid inherits Rectangle {
                         solo => { root.group-solo(layer.group-row.index); }
                         clear => { root.group-clear(layer.group-row.index); }
                         fold => { root.group-fold(layer.group-row.index); }
+                        menu => { root.menu(); }
                     }
                     // One trigger per column: launches that column in the group only.
                     for state[c] in layer.group-row.columns: Rectangle {
@@ -794,11 +884,15 @@ component ClipGrid inherits Rectangle {
                         solo => { root.layer-solo(layer.index); }
                         clear => { root.layer-clear(layer.index); }
                         fold => { root.layer-fold(layer.index); }
+                        menu => { root.menu(); }
                         dropped(item, copy) => { Drag.dropped-on-layer(item, layer.index, copy); }
                     }
                     for cell[c] in layer.cells: ClipCell {
                         data: cell;
                         folded: layer.folded;
+                        layer: layer.index;
+                        column: c;
+                        menu => { root.menu(); }
                         slot-id: "clip:" + layer.index + ":" + c;
                         dropped(item, copy) => { Drag.dropped-on-slot(item, layer.index, c, copy); }
                         midi-id: cell.filled ? "clip:" + layer.index + ":" + c : "";
@@ -839,6 +933,7 @@ component DeckTabs inherits Rectangle {
     callback add();
     callback renamed(int, string);
     callback remove(int);
+    callback menu();
     property <int> editing: -1;
 
     height: 28px;
@@ -856,8 +951,14 @@ component DeckTabs inherits Rectangle {
             tab-ta := TouchArea {
                 clicked => { root.clicked(i); }
                 double-clicked => { root.editing = i; }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                        GridMenu.open("deck", i, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        root.menu();
+                    }
+                }
             }
-            if root.editing != i: Text {
+            if root.editing != i && GridMenu.renaming != "deck:" + i: Text {
                 x: 10px;
                 width: parent.width - (deck.active && root.decks.length > 1 ? 34px : 20px);
                 text: deck.name;
@@ -867,16 +968,24 @@ component DeckTabs inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if root.editing == i: LineEdit {
+            if root.editing == i || GridMenu.renaming == "deck:" + i: LineEdit {
                 x: 2px;
                 width: parent.width - 4px;
                 height: parent.height - 4px;
                 font-size: 11px;
                 text: deck.name;
                 init => { self.focus(); self.select-all(); }
-                accepted(t) => { root.renamed(i, t); root.editing = -1; }
+                accepted(t) => { root.renamed(i, t); root.editing = -1; GridMenu.renaming = ""; }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.editing = -1;
+                        GridMenu.renaming = "";
+                        return accept;
+                    }
+                    return reject;
+                }
             }
-            if deck.active && root.decks.length > 1 && root.editing != i: Rectangle {
+            if deck.active && root.decks.length > 1 && root.editing != i && GridMenu.renaming != "deck:" + i: Rectangle {
                 x: parent.width - 22px;
                 width: 18px;
                 height: 18px;
@@ -1689,6 +1798,8 @@ export component MainWindow inherits Window {
     callback cell-released(int, int);
     callback cell-right-clicked(int, int);
     callback layer-fold(int);
+    // Cmd+X/C/V on the selected slot; false when there was nothing to do.
+    callback clip-key(string) -> bool;
     callback grid-group-selected(int);
     callback grid-group-opacity(int, float);
     callback grid-group-blend(int, int);
@@ -1875,6 +1986,14 @@ export component MainWindow inherits Window {
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
 
+    // The clip grid's right-click menu, at the pointer (kept inside the window).
+    grid-menu := PopupWindow {
+        x: max(0px, min(GridMenu.x, root.width - 204px));
+        y: max(0px, min(GridMenu.y, root.height - 260px));
+        width: 200px;
+        GridMenuPanel { }
+    }
+
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == "," && (e.modifiers.control || e.modifiers.meta)) {
@@ -1911,6 +2030,11 @@ export component MainWindow inherits Window {
             // Copy, paste and duplicate the selected effect card (fx_menu.slint).
             if ((e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift && !root.settings-open
                 && FxMenu.key(e.text, FxMenu.selected-scope == Scope.layer-tf || FxMenu.selected-scope == Scope.clip-tf)) {
+                return accept;
+            }
+            // Cut, copy and paste the selected clip (grid_menu.slint).
+            if ((e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift && !root.settings-open
+                && root.layout == Layouts.mixer && root.clip-key(e.text)) {
                 return accept;
             }
             if ((e.modifiers.control || e.modifiers.meta) && (e.text == "m" || e.text == "M")) {
@@ -2124,6 +2248,7 @@ export component MainWindow inherits Window {
                     layer-solo(l) => { root.layer-solo(l); }
                     layer-clear(l) => { root.layer-clear(l); }
                     layer-fold(l) => { root.layer-fold(l); }
+                    menu => { grid-menu.show(); }
                     group-selected(g) => { root.grid-group-selected(g); keys.focus(); }
                     group-opacity(g, v) => { root.grid-group-opacity(g, v); }
                     group-blend(g, b) => { root.grid-group-blend(g, b); }
@@ -2142,6 +2267,7 @@ export component MainWindow inherits Window {
                     add => { root.deck-add(); keys.focus(); }
                     renamed(i, t) => { root.deck-renamed(i, t); keys.focus(); }
                     remove(i) => { root.deck-remove(i); keys.focus(); }
+                    menu => { grid-menu.show(); }
                 }
                 }
                 if Lib.expanded: ExpandedLibrary {

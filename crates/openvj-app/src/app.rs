@@ -40,6 +40,7 @@ use crate::{
 // The effect card and chain menus: copy/paste and presets.
 #[path = "fx_menu.rs"]
 mod fx_menu;
+mod grid_menu;
 pub use fx_menu::preset_names as fx_preset_names;
 
 // The output mapping window's side of the app.
@@ -280,6 +281,7 @@ pub struct App {
     tab_request: Option<i32>,
     /// Copied effects and the effect card to select next (src/fx_menu.rs).
     fx_clipboard: fx_menu::FxClipboard,
+    clip_board: grid_menu::ClipBoard,
 
     browser_dir: PathBuf,
     browser_entries: Vec<Entry>,
@@ -452,6 +454,7 @@ impl App {
             guide: Default::default(),
             tab_request: None,
             fx_clipboard: Default::default(),
+            clip_board: grid_menu::ClipBoard::default(),
             browser_entries: browser::list(&browser_dir),
             browser_dir,
             thumbs: HashMap::new(),
@@ -1559,7 +1562,11 @@ impl App {
             .columns
             .iter()
             .enumerate()
-            .map(|(i, c)| ColumnData { name: c.name.as_str().into(), active: self.last_column == Some(i) })
+            .map(|(i, c)| ColumnData {
+                name: c.name.as_str().into(),
+                active: self.last_column == Some(i),
+                color: i32::from(c.color.unwrap_or(0)),
+            })
             .collect();
         update_model(&self.columns_model, columns);
         let decks: Vec<DeckData> = self
@@ -1598,6 +1605,7 @@ impl App {
                         loading: matches!(media, Some(Media::Loading)),
                         error: matches!(media, Some(Media::Failed(_))),
                         modulated: clip.mods.iter().any(Modulation::is_active),
+                        color: i32::from(clip.color.unwrap_or(0)),
                     }
                 })
                 .collect();
@@ -1619,6 +1627,7 @@ impl App {
                 },
                 group: self.comp.group_of(layer).map(|g| g.name.as_str().into()).unwrap_or_default(),
                 folded: layer.folded,
+                color: i32::from(layer.color.unwrap_or(0)),
                 hidden: self.comp.group_of(layer).is_some_and(|g| g.folded),
                 // Display order is top first, so a group's header goes above its highest layer.
                 group_head: layer.group.is_some()

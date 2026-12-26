@@ -290,6 +290,44 @@ fn main() -> Result<()> {
         g.on_presets(|kind| app::fx_preset_names(&kind));
     }
 
+    // The clip grid's right-click menus (ui/grid_menu.slint).
+    {
+        let g = ui.global::<GridMenu>();
+        macro_rules! menu {
+            ($setter:ident, |$app:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+                let (app, w, o) = (app.clone(), w.clone(), o.clone());
+                g.$setter(move |$($arg: $ty),*| with_app(&app, &w, &o, |$app| $body));
+            }};
+        }
+        menu!(on_action, |a, k: slint::SharedString, x: i32, y: i32, what: slint::SharedString| a
+            .grid_menu_action(&k, x, y, &what));
+        menu!(on_renamed, |a, k: slint::SharedString, i: i32, name: slint::SharedString| a
+            .grid_menu_renamed(&k, i, &name));
+        menu!(on_set_color, |a, k: slint::SharedString, x: i32, y: i32, c: i32| a.grid_menu_color(&k, x, y, c));
+        // Opening a menu changes nothing: it only reads what the entries may do.
+        let (app, w) = (app.clone(), w.clone());
+        g.on_opened(move |k, x, y| {
+            let (Some(ui), Ok(app)) = (w.upgrade(), app.try_borrow()) else { return };
+            let state = app.grid_menu_state(&k, x, y);
+            let g = ui.global::<GridMenu>();
+            g.set_filled(state.filled);
+            g.set_can_paste(state.can_paste);
+            g.set_is_file(state.is_file);
+            g.set_can_up(state.can_up);
+            g.set_can_down(state.can_down);
+            g.set_can_remove(state.can_remove);
+            g.set_color(state.color);
+        });
+    }
+    {
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        ui.on_clip_key(move |key| {
+            let mut handled = false;
+            with_app(&app, &w, &o, |a| handled = a.clip_key(&key));
+            handled
+        });
+    }
+
     // Files dragged in from the Finder.
     {
         let (app, w, o) = (app.clone(), w.clone(), o.clone());
