@@ -13,11 +13,11 @@ use std::time::Instant;
 use openvj_audio::{Analyzer, AudioInput};
 use openvj_core::milkdrop::milk_library;
 use openvj_core::{
-    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource, ClockMessage,
-    Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef, MACRO_COUNT,
-    MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs, ModSource,
-    Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo, TransitionStyle,
-    TriggerStyle, apply_midi, library, move_effect,
+    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource, ClipTransition,
+    ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef,
+    MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs,
+    ModSource, Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo,
+    TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
 };
 use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
@@ -569,6 +569,10 @@ impl App {
         let names =
             |v: Vec<&str>| ModelRc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>()));
         ui.set_play_modes(names(PlayMode::ALL.iter().map(|m| m.name()).collect()));
+        ui.set_transition_styles(names(ClipTransition::STYLE_NAMES.to_vec()));
+        let lengths: Vec<SharedString> =
+            ClipTransition::LENGTHS.iter().map(|s| openvj_core::length_label(*s).into()).collect();
+        ui.set_transition_lengths(ModelRc::new(VecModel::from(lengths)));
         ui.set_autopilot_modes(names(Autopilot::ALL.iter().map(|m| m.name()).collect()));
         ui.set_trigger_styles(names(TriggerStyle::ALL.iter().map(|m| m.name()).collect()));
         ui.set_crossfade_curves(names(CrossfadeCurve::ALL.iter().map(|c| c.name()).collect()));
@@ -1675,6 +1679,10 @@ impl App {
             ui.set_clip_path(path.into());
             ui.set_preview_label(clip.name.as_str().into());
             ui.set_clip_play_mode(clip.play_mode.index() as i32);
+            ui.set_clip_transition(clip.transition.style_index() as i32);
+            ui.set_clip_transition_has_length(clip.transition.has_length());
+            let length = clip.transition.length().and_then(|l| ClipTransition::LENGTHS.iter().position(|s| *s == l));
+            ui.set_clip_transition_length(length.map_or(-1, |i| i as i32));
             ui.set_clip_autopilot(clip.autopilot.index() as i32);
             let inputs = RouterInput::all(&self.comp);
             let current = match clip.source {
@@ -1982,6 +1990,23 @@ impl App {
     pub fn clip_play_mode(&mut self, mode: usize) {
         if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
             clip.play_mode = PlayMode::from_index(mode);
+            self.props_dirty = true;
+        }
+    }
+
+    /// Transition picker in the Clip tab: Layer, Cut, Crossfade or Fade out, then in.
+    pub fn clip_transition(&mut self, style: usize) {
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
+            clip.transition = clip.transition.with_style(style);
+            self.props_dirty = true;
+        }
+    }
+
+    /// Length picker in the Clip tab, an index into [`ClipTransition::LENGTHS`].
+    pub fn clip_transition_length(&mut self, index: usize) {
+        let Some(&length) = ClipTransition::LENGTHS.get(index) else { return };
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
+            clip.transition = clip.transition.with_length(length);
             self.props_dirty = true;
         }
     }
