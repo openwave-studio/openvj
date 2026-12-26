@@ -32,8 +32,8 @@ use crate::midi::{self, MidiPorts};
 use crate::player::PlayerState;
 use crate::syphon_out::{self, SyphonOutput};
 use crate::{
-    AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, LayerData,
-    Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
+    AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
+    LayerData, Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
     OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer,
 };
 
@@ -1605,6 +1605,12 @@ impl App {
                     side => side.label().into(),
                 },
                 group: self.comp.group_of(layer).map(|g| g.name.as_str().into()).unwrap_or_default(),
+                folded: layer.folded,
+                hidden: self.comp.group_of(layer).is_some_and(|g| g.folded),
+                // Display order is top first, so a group's header goes above its highest layer.
+                group_head: layer.group.is_some()
+                    && self.comp.layers.get(li + 1).is_none_or(|above| above.group != layer.group),
+                group_row: layer.group.map(|g| self.group_row(g)).unwrap_or_default(),
                 cells: ModelRc::from(self.cell_models[row].clone()),
             });
         }
@@ -1621,6 +1627,35 @@ impl App {
         ui.set_mapped(self.mapping.setup.is_some());
         ui.set_test_card(self.mapping.test_card);
         ui.set_missing_media(self.missing_media() as i32);
+    }
+
+    /// A group's header row in the clip grid.
+    fn group_row(&self, g: usize) -> GroupRowData {
+        let Some(group) = self.comp.groups.get(g) else { return GroupRowData::default() };
+        let members = self.comp.group_members(g);
+        let layers = || members.iter().map(|&l| &self.comp.layers[l]);
+        let columns: Vec<i32> = (0..self.comp.columns.len())
+            .map(|c| {
+                let has = layers().any(|l| l.clips[c].is_some());
+                // Lit when the group plays this column and nothing from another one.
+                let playing = has && layers().all(|l| l.playing_column() == l.clips[c].as_ref().map(|_| c));
+                if playing { 2 } else { i32::from(has) }
+            })
+            .collect();
+        GroupRowData {
+            index: g as i32,
+            name: group.name.as_str().into(),
+            opacity: group.opacity,
+            live_opacity: group.opacity_value(&self.inputs),
+            blend: group.blend.shader_id() as i32,
+            bypass: group.bypass,
+            solo: group.solo,
+            folded: group.folded,
+            selected: self.comp.layers.get(self.selected_layer).is_some_and(|l| l.group == Some(g)),
+            live: layers().any(|l| l.active.is_some()),
+            layers: members.len() as i32,
+            columns: ModelRc::new(VecModel::from(columns)),
+        }
     }
 
     fn comp_title(&self) -> String {
@@ -1893,6 +1928,50 @@ impl App {
             self.comp.clear_layer(l, now);
             self.grid_dirty = true;
         }
+    }
+
+    /// Folds or unfolds a layer's row in the grid.
+    pub fn layer_fold(&mut self, layer: i32) {
+        if let Some(l) = self.layer_index(layer) {
+            self.comp.layers[l].folded ^= true;
+            self.grid_dirty = true;
+        }
+    }
+
+    /// Changes a group from its row in the grid.
+    pub fn grid_group(&mut self, group: i32, change: impl FnOnce(&mut openvj_core::LayerGroup)) {
+        if let Some(g) = usize::try_from(group).ok().and_then(|g| self.comp.groups.get_mut(g)) {
+            change(g);
+            self.grid_dirty = true;
+            self.props_dirty = true;
+        }
+    }
+
+    /// Clicking a group's name selects its top layer and shows the Group tab.
+    pub fn grid_group_selected(&mut self, group: i32) {
+        let Ok(g) = usize::try_from(group) else { return };
+        if let Some(&top) = self.comp.group_members(g).last() {
+            self.selected_layer = top;
+            self.tab_request = Some(3);
+            self.grid_dirty = true;
+            self.props_dirty = true;
+        }
+    }
+
+    pub fn grid_group_clear(&mut self, group: i32) {
+        let Ok(g) = usize::try_from(group) else { return };
+        let now = self.now();
+        self.comp.clear_group(g, now);
+        self.grid_dirty = true;
+    }
+
+    /// Launches a column on the group's layers only.
+    pub fn grid_group_column(&mut self, group: i32, col: i32) {
+        let (Ok(g), Ok(c)) = (usize::try_from(group), usize::try_from(col)) else { return };
+        self.stop_automix_for_mixer();
+        let now = self.now();
+        self.comp.trigger_group_column(g, c, now);
+        self.grid_dirty = true;
     }
 
     pub fn layer_renamed(&mut self, name: &str) {
@@ -2908,7 +2987,9 @@ impl App {
                 | MidiTarget::LayerClear { layer: LayerRef::Index(l) } => l < n_layers,
                 MidiTarget::ClipLaunch { layer, column } => self.comp.clip(layer, column).is_some(),
                 MidiTarget::ColumnLaunch { column } => column < self.comp.columns.len(),
-                MidiTarget::GroupBypass { group } | MidiTarget::GroupSolo { group } => group < self.comp.groups.len(),
+                MidiTarget::GroupOpacity { group }
+                | MidiTarget::GroupBypass { group }
+                | MidiTarget::GroupSolo { group } => group < self.comp.groups.len(),
                 _ => true,
             };
             return ok.then_some(t);
