@@ -122,6 +122,9 @@ mod titlebar {
     }
 }
 
+/// The preference that remembers the Mixer's properties dock height, in pixels.
+const DOCK_HEIGHT: &str = "mixer_dock_height";
+
 fn main() -> Result<()> {
     let (instance, adapter, device, queue) = init_gpu()?;
     let selector = slint::BackendSelector::new();
@@ -203,6 +206,21 @@ fn main() -> Result<()> {
     on!(on_layer_bypass, |a, l: i32| a.layer_bypass(l));
     on!(on_layer_solo, |a, l: i32| a.layer_solo(l));
     on!(on_layer_clear, |a, l: i32| a.layer_clear(l));
+    on!(on_layer_fold, |a, l: i32| a.layer_fold(l));
+    on!(on_grid_group_selected, |a, g: i32| a.grid_group_selected(g));
+    on!(on_grid_group_opacity, |a, g: i32, v: f32| a.grid_group(g, |g| g.opacity = v.clamp(0.0, 1.0)));
+    on!(on_grid_group_blend, |a, g: i32, m: i32| a
+        .grid_group(g, |g| g.blend = openvj_core::BlendMode::from_index(m.max(0) as usize)));
+    on!(on_grid_group_bypass, |a, g: i32| a.grid_group(g, |g| g.bypass ^= true));
+    on!(on_grid_group_solo, |a, g: i32| a.grid_group(g, |g| g.solo ^= true));
+    on!(on_grid_group_fold, |a, g: i32| a.grid_group(g, |g| g.folded ^= true));
+    on!(on_grid_group_clear, |a, g: i32| a.grid_group_clear(g));
+    on!(on_grid_group_column, |a, g: i32, c: i32| a.grid_group_column(g, c));
+    // The Mixer's dock height, set by dragging the divider under the grid.
+    if let Some(h) = prefs::number(DOCK_HEIGHT) {
+        ui.set_dock_h(h.clamp(200.0, 2000.0) as f32);
+    }
+    ui.on_dock_resized(|h| prefs::set_number(DOCK_HEIGHT, f64::from(h)));
     on!(on_clear_all, |a| a.clear_all());
     on!(on_undo, |a| a.undo());
     on!(on_redo, |a| a.redo());

@@ -586,6 +586,13 @@ pub struct LayerGroup {
     /// Applied to the group's mix before it is blended.
     #[serde(default)]
     pub effects: Vec<Effect>,
+    /// The group's layers are hidden in the clip grid. View state: saved, not an undo step.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folded: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl LayerGroup {
@@ -598,6 +605,7 @@ impl LayerGroup {
             bypass: false,
             solo: false,
             effects: Vec::new(),
+            folded: false,
         }
     }
 
@@ -785,6 +793,9 @@ pub struct Layer {
     /// doesn't change the sound.
     #[serde(default, skip_serializing_if = "is_default")]
     pub volume_db: f32,
+    /// Shown as a thin row in the clip grid. View state: saved, not an undo step.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folded: bool,
     /// One slot per composition column.
     pub clips: Vec<Option<Clip>>,
     #[serde(skip)]
@@ -836,6 +847,7 @@ impl Layer {
             group: None,
             crossfade: CrossfadeSide::None,
             volume_db: 0.0,
+            folded: false,
             clips: vec![None; columns],
             active: None,
             fade: None,
@@ -1485,6 +1497,28 @@ impl Composition {
         }
     }
 
+    /// Launches a column on one group's layers only, clearing those whose slot is empty,
+    /// as Resolume's group column triggers do. Other layers keep playing.
+    pub fn trigger_group_column(&mut self, group: usize, col: usize, now: f64) {
+        if col >= self.columns.len() {
+            return;
+        }
+        let beat = self.beat_at(now);
+        for layer in self.layers.iter_mut().filter(|l| l.group == Some(group)) {
+            match layer.clips[col].as_ref().map(|c| c.id) {
+                Some(id) => layer.launch(id, now, beat),
+                None => layer.clear(now),
+            }
+        }
+    }
+
+    /// Stops every layer in a group.
+    pub fn clear_group(&mut self, group: usize, now: f64) {
+        for layer in self.layers.iter_mut().filter(|l| l.group == Some(group)) {
+            layer.clear(now);
+        }
+    }
+
     pub fn clear_layer(&mut self, layer: usize, now: f64) {
         if let Some(l) = self.layers.get_mut(layer) {
             l.clear(now);
@@ -2094,6 +2128,36 @@ mod tests {
         c.tick(10.0, 20.0);
         let t = c.layers[0].frame(10.0, 20.0).unwrap().incoming.unwrap().1;
         assert!(t > 1.99 && t < 2.0, "holds the last frame, got {t}");
+    }
+
+    #[test]
+    fn group_column_and_clear_leave_other_layers_alone() {
+        let mut c = Composition::demo();
+        let g = c.group_layers(&[1, 2]).unwrap();
+        c.trigger_column(0, 0.0);
+        let below = c.layers[0].active.map(|p| p.clip_id);
+        assert!(below.is_some());
+        // Column 3: layer 2 has a clip there, layer 1 doesn't and is cleared.
+        c.trigger_group_column(g, 3, 1.0);
+        assert_eq!(c.layers[2].playing_column(), Some(3));
+        assert!(c.layers[1].active.is_none());
+        assert_eq!(c.layers[0].active.map(|p| p.clip_id), below, "outside the group nothing changes");
+        c.clear_group(g, 2.0);
+        assert!(c.layers[2].active.is_none());
+        assert_eq!(c.layers[0].active.map(|p| p.clip_id), below);
+        c.trigger_group_column(g, 99, 3.0);
+    }
+
+    #[test]
+    fn folded_is_saved_only_when_set() {
+        let mut c = Composition::demo();
+        let g = c.group_layers(&[1, 2]).unwrap();
+        let plain = serde_json::to_string(&c).unwrap();
+        assert!(!plain.contains("folded"));
+        c.layers[0].folded = true;
+        c.groups[g].folded = true;
+        let back: Composition = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.layers[0].folded && back.groups[g].folded && !back.layers[1].folded);
     }
 
     #[test]
