@@ -244,6 +244,19 @@ mod tests {
     }
 
     #[test]
+    fn copies_keep_their_sound_settings() {
+        let mut c = comp_with_video();
+        c.clip_mut(0, 0).unwrap().audio = ClipAudio { volume_db: -9.0, pan: 0.25, file: Some("/beat.wav".into()) };
+        c.layers[0].volume_db = -3.0;
+        let clip = c.clip(0, 0).unwrap().clone();
+        c.paste_clip(1, 1, &clip);
+        assert_eq!(c.clip(1, 1).unwrap().audio, clip.audio);
+        let copy = c.duplicate_layer(0).unwrap();
+        assert_eq!(c.layers[copy].volume_db, -3.0);
+        assert_eq!(c.clip(copy, 0).unwrap().audio, clip.audio);
+    }
+
+    #[test]
     fn clip_audio_defaults_are_not_saved() {
         let c = comp_with_video();
         let json = serde_json::to_string(&c).unwrap();
