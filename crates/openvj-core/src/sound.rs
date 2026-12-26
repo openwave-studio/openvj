@@ -88,7 +88,8 @@ impl Composition {
                     rate,
                     gain,
                     pan: clip.audio.pan,
-                    looping: clip.play_mode == PlayMode::Loop,
+                    // With In or Out points the loop jumps inside the file instead of wrapping.
+                    looping: clip.play_mode == PlayMode::Loop && clip.in_secs.is_none() && clip.out_secs.is_none(),
                 });
             }
         }
@@ -156,6 +157,20 @@ mod tests {
         let s = c.sounding(9.995, 19.99, &ModInputs::default());
         assert!((s[0].rate - 1.0).abs() < 1e-6, "got {}", s[0].rate);
         assert!(c.sounding(0.0, 0.0, &ModInputs::default())[0].rate > 0.5, "moving right from launch");
+    }
+
+    #[test]
+    fn in_and_out_points_move_the_sound_with_the_picture() {
+        let mut c = comp_with_video();
+        let clip = c.clip_mut(0, 0).unwrap();
+        (clip.in_secs, clip.out_secs) = (Some(2.0), Some(6.0));
+        launch(&mut c, 0, 0, 0.0);
+        let s = c.sounding(1.0, 2.0, &ModInputs::default());
+        assert!((s[0].secs - 3.0).abs() < 1e-6, "starts at the In point, got {}", s[0].secs);
+        assert!(!s[0].looping, "the loop jumps from Out to In, it doesn't wrap the file");
+        // Just before the Out point the step ahead jumps back to In; the speed stays 1.
+        let s = c.sounding(3.995, 7.99, &ModInputs::default());
+        assert!((s[0].rate - 1.0).abs() < 1e-6, "got {}", s[0].rate);
     }
 
     #[test]
