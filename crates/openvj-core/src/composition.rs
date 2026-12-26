@@ -400,6 +400,9 @@ pub struct Clip {
     /// How the clip comes in when launched: the layer's transition or its own.
     #[serde(default, skip_serializing_if = "is_default")]
     pub transition: ClipTransition,
+    /// A colour from the grid menu's palette (1-based), as Resolume's clip colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
 }
 
 /// Cue points per clip.
@@ -466,6 +469,7 @@ impl Clip {
             out_secs: None,
             cues: [None; CUE_COUNT],
             transition: ClipTransition::Layer,
+            color: None,
         }
     }
 
@@ -878,6 +882,9 @@ pub struct Layer {
     /// Shown as a thin row in the clip grid. View state: saved, not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
     pub folded: bool,
+    /// A colour from the grid menu's palette (1-based).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     /// One slot per composition column.
     pub clips: Vec<Option<Clip>>,
     #[serde(skip)]
@@ -930,6 +937,7 @@ impl Layer {
             crossfade: CrossfadeSide::None,
             volume_db: 0.0,
             folded: false,
+            color: None,
             clips: vec![None; columns],
             active: None,
             fade: None,
@@ -1076,6 +1084,30 @@ impl Layer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Column {
     pub name: String,
+    /// A colour from the grid menu's palette (1-based).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+}
+
+/// How many colours the grid menus offer (see `Theme.palette` in the app).
+pub const PALETTE_SIZE: u8 = 8;
+
+impl Column {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), color: None }
+    }
+}
+
+impl Clip {
+    /// A copy for another slot: its own id, and effects with their own GPU state.
+    fn copy_as(&self, id: ClipId) -> Clip {
+        Clip {
+            id,
+            transform: self.transform.duplicate(),
+            effects: self.effects.iter().map(Effect::duplicate).collect(),
+            ..self.clone()
+        }
+    }
 }
 
 /// A page of clips. Every deck shares the composition's layers and effects but has its own
@@ -1401,7 +1433,7 @@ impl Composition {
         let mut rows = std::mem::take(&mut opening.clips);
         self.current_deck = index;
         if self.columns.is_empty() {
-            self.columns.push(Column { name: "1".into() });
+            self.columns.push(Column::new("1"));
         }
         rows.resize_with(self.layers.len(), Vec::new);
         let cols = self.columns.len();
@@ -1418,7 +1450,7 @@ impl Composition {
     pub fn add_deck(&mut self) -> usize {
         let cols = self.columns.len().max(1);
         let mut deck = Deck::named(format!("Deck {}", self.decks.len() + 1));
-        deck.columns = (0..cols).map(|i| Column { name: (i + 1).to_string() }).collect();
+        deck.columns = (0..cols).map(|i| Column::new((i + 1).to_string())).collect();
         deck.clips = vec![vec![None; cols]; self.layers.len()];
         self.decks.push(deck);
         let index = self.decks.len() - 1;
@@ -1449,7 +1481,7 @@ impl Composition {
     }
 
     pub fn add_column(&mut self) -> usize {
-        self.columns.push(Column { name: format!("{}", self.columns.len() + 1) });
+        self.columns.push(Column::new((self.columns.len() + 1).to_string()));
         for layer in &mut self.layers {
             layer.clips.push(None);
         }
@@ -1469,6 +1501,117 @@ impl Composition {
                 layer.fade = None;
             }
         }
+    }
+
+    /// Puts an empty column before `col`, moving that column and the ones after it one to
+    /// the right with their clips. Columns still named by their number are renumbered.
+    pub fn insert_column(&mut self, col: usize) {
+        if col > self.columns.len() {
+            return;
+        }
+        let numbered: Vec<bool> = self.columns.iter().enumerate().map(|(i, c)| c.name == (i + 1).to_string()).collect();
+        self.columns.insert(col, Column::new((col + 1).to_string()));
+        for layer in &mut self.layers {
+            layer.clips.insert(col, None);
+        }
+        for (i, was_numbered) in numbered.into_iter().enumerate().skip(col) {
+            if was_numbered {
+                self.columns[i + 1].name = (i + 2).to_string();
+            }
+        }
+    }
+
+    /// Removes every clip in a column and keeps the column. A clip that was playing stops
+    /// with its layer's transition.
+    pub fn clear_column(&mut self, col: usize, now: f64) {
+        if col >= self.columns.len() {
+            return;
+        }
+        for layer in &mut self.layers {
+            if let Some(clip) = layer.clips[col].take()
+                && layer.active.is_some_and(|p| p.clip_id == clip.id)
+            {
+                layer.clear(now);
+                layer.held.push(clip);
+            }
+        }
+    }
+
+    /// Puts a copy of `clip` in a slot, replacing what was there, and returns its new id.
+    /// Used by paste: the copy has its own id and its effects their own GPU state.
+    pub fn paste_clip(&mut self, layer: usize, col: usize, clip: &Clip) -> Option<ClipId> {
+        if layer >= self.layers.len() || col >= self.columns.len() {
+            return None;
+        }
+        let id = self.next_clip_id();
+        let l = &mut self.layers[layer];
+        if let Some(old) = l.clips[col].take()
+            && l.active.is_some_and(|p| p.clip_id == old.id)
+        {
+            l.active = None;
+            l.fade = None;
+        }
+        l.clips[col] = Some(clip.copy_as(id));
+        Some(id)
+    }
+
+    /// Adds a copy of a layer just above it, with the same clips (in every deck), effects
+    /// and settings and nothing playing, as Resolume's Duplicate does. Returns its index.
+    pub fn duplicate_layer(&mut self, layer: usize) -> Option<usize> {
+        let src = self.layers.get(layer)?.clone();
+        let copy_row = |comp: &mut Self, row: &[Option<Clip>]| -> Vec<Option<Clip>> {
+            row.iter().map(|c| c.as_ref().map(|c| c.copy_as(comp.next_clip_id()))).collect()
+        };
+        let clips = copy_row(self, &src.clips);
+        let overlay = src.overlay.clone().map(|mut o| {
+            o.clip = o.clip.copy_as(self.next_clip_id());
+            o
+        });
+        let copy = Layer {
+            name: format!("{} copy", src.name),
+            solo: false,
+            transform: src.transform.duplicate(),
+            effects: src.effects.iter().map(Effect::duplicate).collect(),
+            look: src.look.duplicate(),
+            overlay,
+            clips,
+            active: None,
+            fade: None,
+            held: Vec::new(),
+            ..src
+        };
+        let at = layer + 1;
+        self.layers.insert(at, copy);
+        let current = self.current_deck;
+        for d in 0..self.decks.len() {
+            if d != current && layer < self.decks[d].clips.len() {
+                let row = self.decks[d].clips[layer].clone();
+                let row = copy_row(self, &row);
+                self.decks[d].clips.insert(at, row);
+            }
+        }
+        Some(at)
+    }
+
+    /// Adds a copy of a deck right after it, with the same columns and clips, without
+    /// opening it. Returns the new deck's index.
+    pub fn duplicate_deck(&mut self, index: usize) -> Option<usize> {
+        let name = format!("{} copy", self.decks.get(index)?.name);
+        // The open deck's columns and clips live in the composition, not in its entry.
+        let (columns, rows) = if index == self.current_deck {
+            (self.columns.clone(), self.layers.iter().map(|l| l.clips.clone()).collect::<Vec<_>>())
+        } else {
+            (self.decks[index].columns.clone(), self.decks[index].clips.clone())
+        };
+        let clips = rows
+            .iter()
+            .map(|row| row.iter().map(|c| c.as_ref().map(|c| c.copy_as(self.next_clip_id()))).collect())
+            .collect();
+        self.decks.insert(index + 1, Deck { name, columns, clips });
+        if self.current_deck > index {
+            self.current_deck += 1;
+        }
+        Some(index + 1)
     }
 
     pub fn clip(&self, layer: usize, col: usize) -> Option<&Clip> {
@@ -1806,7 +1949,7 @@ impl Composition {
                 continue;
             }
             if deck.columns.is_empty() {
-                deck.columns.push(Column { name: "1".into() });
+                deck.columns.push(Column::new("1"));
             }
             deck.clips.resize_with(layers, Vec::new);
             for row in &mut deck.clips {
@@ -2388,6 +2531,77 @@ mod tests {
         c.tick(10.0, 20.0);
         let t = c.layers[0].frame(10.0, 20.0).unwrap().incoming.unwrap().1;
         assert!(t > 1.99 && t < 2.0, "holds the last frame, got {t}");
+    }
+
+    #[test]
+    fn insert_column_shifts_clips_and_renumbers_default_names() {
+        let mut c = Composition::demo();
+        c.columns[2].name = "Drop".into();
+        let noise = c.clip(0, 2).unwrap().id;
+        c.insert_column(1);
+        assert_eq!(c.columns.len(), 9);
+        assert!(c.clip(0, 1).is_none());
+        assert_eq!(c.clip(0, 3).unwrap().id, noise);
+        let names: Vec<&str> = c.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["1", "2", "3", "Drop", "5", "6", "7", "8", "9"]);
+        assert!(c.layers.iter().all(|l| l.clips.len() == 9));
+    }
+
+    #[test]
+    fn clear_column_removes_its_clips_only() {
+        let mut c = Composition::demo();
+        c.trigger_column(1, 0.0);
+        c.clear_column(1, 1.0);
+        assert_eq!(c.columns.len(), 8);
+        assert!(c.layers.iter().all(|l| l.clips[1].is_none() && l.active.is_none()));
+        assert!(c.clip(0, 0).is_some());
+    }
+
+    #[test]
+    fn pasted_clip_is_its_own_clip() {
+        let mut c = Composition::demo();
+        c.clip_mut(0, 0).unwrap().effects.push(Effect::new("blur"));
+        c.clip_mut(0, 0).unwrap().color = Some(3);
+        let src = c.clip(0, 0).unwrap().clone();
+        let id = c.paste_clip(3, 5, &src).unwrap();
+        let pasted = c.clip(3, 5).unwrap();
+        assert_ne!(id, src.id);
+        assert_eq!((pasted.name.as_str(), pasted.color, pasted.params), (src.name.as_str(), Some(3), src.params));
+        assert_ne!(pasted.effects[0].uid, src.effects[0].uid);
+        assert!(c.paste_clip(9, 0, &src).is_none());
+    }
+
+    #[test]
+    fn duplicated_layer_and_deck_get_fresh_clips() {
+        let mut c = Composition::demo();
+        c.add_deck();
+        c.set_clip(1, 0, ClipSource::Generator { kind: GeneratorKind::Plasma });
+        c.switch_deck(0);
+        c.trigger(1, 0, 0.0);
+        let at = c.duplicate_layer(1).unwrap();
+        assert_eq!(at, 2);
+        assert_eq!(c.layers.len(), 5);
+        assert_eq!(c.layers[2].name, "Layer 2 copy");
+        assert!(c.layers[2].active.is_none() && c.layers[1].active.is_some());
+        assert_eq!(c.layers[2].blend, c.layers[1].blend);
+        assert_ne!(c.clip(2, 0).unwrap().id, c.clip(1, 0).unwrap().id);
+        assert_eq!(c.clip(2, 0).unwrap().name, c.clip(1, 0).unwrap().name);
+        c.switch_deck(1);
+        assert_eq!(c.layers.iter().map(|l| l.clips.len()).collect::<Vec<_>>(), vec![c.columns.len(); 5]);
+        assert!(c.clip(1, 0).is_some() && c.clip(2, 0).is_some(), "the other deck's row is copied too");
+        c.switch_deck(0);
+
+        let d = c.duplicate_deck(0).unwrap();
+        assert_eq!((d, c.decks.len(), c.current_deck), (1, 3, 0));
+        assert_eq!(c.decks[1].name, format!("{} copy", c.decks[0].name));
+        let original = c.clip(0, 0).unwrap().id;
+        c.switch_deck(1);
+        assert_ne!(c.clip(0, 0).unwrap().id, original);
+        let mut ids: Vec<u64> = c.every_clip().map(|c| c.id.0).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "no two clips share an id");
     }
 
     #[test]

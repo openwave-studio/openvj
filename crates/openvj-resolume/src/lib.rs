@@ -237,7 +237,7 @@ pub fn import_str(xml: &str) -> Result<Imported, String> {
             if let (Some(idx), Some(name)) =
                 (attr_usize(col, "columnIndex").filter(|&c| c < cols), param_str(col, "Name").filter(|n| !n.is_empty()))
             {
-                comp.columns[idx] = Column { name: name.to_owned() };
+                comp.columns[idx] = Column::new(name);
             }
         }
         for clip in children(deck, "Clip") {

@@ -1,0 +1,182 @@
+// The clip grid's right-click menus: clips and slots, layer strips, group rows, column
+// headers and deck tabs. See openspec/specs/clip-grid and src/grid_menu.rs.
+
+import { Theme } from "theme.slint";
+import { Item, Line, Panel } from "fx_menu.slint";
+
+/// What was right-clicked, where the menu opens, and what its entries may do.
+export global GridMenu {
+    // "clip" (a slot, filled or not), "layer", "group", "column" or "deck".
+    in-out property <string> kind;
+    // Clip: layer and column. Otherwise the layer, group, column or deck index in `a`.
+    in-out property <int> a;
+    in-out property <int> b;
+    // Where the pointer was, in the window.
+    in-out property <length> x;
+    in-out property <length> y;
+    // The name being edited in place: "layer:2", "group:0", "column:3", "deck:1" or "".
+    in-out property <string> renaming;
+
+    // Set by Rust when a menu opens.
+    in property <bool> filled;
+    in property <bool> can-paste;
+    in property <bool> is-file;
+    in property <bool> can-up;
+    in property <bool> can-down;
+    in property <bool> can-remove;
+    in property <int> color;
+
+    callback opened(string, int, int);
+    // Actions: clip "cut" "copy" "paste" "remove" "show"; layer "duplicate" "up" "down"
+    // "new-above" "clear-clips" "remove"; group "ungroup"; column "insert" "clear"
+    // "remove"; deck "duplicate" "remove".
+    callback action(string, int, int, string);
+    callback renamed(string /* kind */, int, string);
+    // Palette colour, 1-based; 0 clears it.
+    callback set-color(string, int, int, int);
+
+    public function open(kind: string, a: int, b: int, x: length, y: length) {
+        GridMenu.kind = kind;
+        GridMenu.a = a;
+        GridMenu.b = b;
+        GridMenu.x = x;
+        GridMenu.y = y;
+        GridMenu.opened(kind, a, b);
+    }
+    public function act(what: string) {
+        GridMenu.action(GridMenu.kind, GridMenu.a, GridMenu.b, what);
+    }
+    public function rename() {
+        GridMenu.renaming = GridMenu.kind + ":" + GridMenu.a;
+    }
+    public function finish-rename(kind: string, index: int, name: string) {
+        GridMenu.renamed(kind, index, name);
+        GridMenu.renaming = "";
+    }
+}
+
+/// None and the eight palette colours.
+component ColorRow inherits Rectangle {
+    height: 28px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: start;
+        for i in 9: Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: i == 0 ? transparent : Theme.palette-color(i);
+            border-width: GridMenu.color == i ? 2px : 1px;
+            border-color: GridMenu.color == i ? Theme.text : i == 0 ? Theme.text-faint : transparent;
+            if i == 0: Rectangle {
+                width: 10px;
+                height: 1px;
+                background: Theme.text-faint;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { GridMenu.set-color(GridMenu.kind, GridMenu.a, GridMenu.b, i); }
+            }
+        }
+    }
+}
+
+/// The menu itself; the main window shows it in a popup at the pointer.
+export component GridMenuPanel inherits Panel {
+    property <string> mod: "Cmd+";
+    width: 200px;
+    VerticalLayout {
+        padding: 6px;
+        if GridMenu.kind == "clip" && GridMenu.filled: Item {
+            text: "Cut";
+            shortcut: root.mod + "X";
+            clicked => { GridMenu.act("cut"); }
+        }
+        if GridMenu.kind == "clip" && GridMenu.filled: Item {
+            text: "Copy";
+            shortcut: root.mod + "C";
+            clicked => { GridMenu.act("copy"); }
+        }
+        if GridMenu.kind == "clip": Item {
+            text: "Paste";
+            shortcut: root.mod + "V";
+            enabled: GridMenu.can-paste;
+            clicked => { GridMenu.act("paste"); }
+        }
+        if GridMenu.kind == "clip" && GridMenu.filled: Item {
+            text: "Remove";
+            shortcut: "Del";
+            clicked => { GridMenu.act("remove"); }
+        }
+        if GridMenu.kind == "clip" && GridMenu.is-file: Line { }
+        if GridMenu.kind == "clip" && GridMenu.is-file: Item {
+            text: "Show in Finder";
+            clicked => { GridMenu.act("show"); }
+        }
+
+        if GridMenu.kind == "layer" || GridMenu.kind == "group" || GridMenu.kind == "column" || GridMenu.kind == "deck": Item {
+            text: "Rename";
+            clicked => { GridMenu.rename(); }
+        }
+        if GridMenu.kind == "layer" || GridMenu.kind == "deck": Item {
+            text: "Duplicate";
+            clicked => { GridMenu.act("duplicate"); }
+        }
+        if GridMenu.kind == "layer": Item {
+            text: "Move up";
+            enabled: GridMenu.can-up;
+            clicked => { GridMenu.act("up"); }
+        }
+        if GridMenu.kind == "layer": Item {
+            text: "Move down";
+            enabled: GridMenu.can-down;
+            clicked => { GridMenu.act("down"); }
+        }
+        if GridMenu.kind == "layer": Item {
+            text: "New layer above";
+            clicked => { GridMenu.act("new-above"); }
+        }
+        if GridMenu.kind == "layer": Line { }
+        if GridMenu.kind == "layer": Item {
+            text: "Clear clips";
+            clicked => { GridMenu.act("clear-clips"); }
+        }
+        if GridMenu.kind == "layer": Item {
+            text: "Remove layer";
+            enabled: GridMenu.can-remove;
+            clicked => { GridMenu.act("remove"); }
+        }
+
+        if GridMenu.kind == "group": Item {
+            text: "Ungroup";
+            clicked => { GridMenu.act("ungroup"); }
+        }
+
+        if GridMenu.kind == "column": Item {
+            text: "Insert column before";
+            clicked => { GridMenu.act("insert"); }
+        }
+        if GridMenu.kind == "column": Line { }
+        if GridMenu.kind == "column": Item {
+            text: "Clear column";
+            clicked => { GridMenu.act("clear"); }
+        }
+        if GridMenu.kind == "column": Item {
+            text: "Remove column";
+            enabled: GridMenu.can-remove;
+            clicked => { GridMenu.act("remove"); }
+        }
+
+        if GridMenu.kind == "deck": Item {
+            text: "Remove";
+            enabled: GridMenu.can-remove;
+            clicked => { GridMenu.act("remove"); }
+        }
+
+        if (GridMenu.kind == "clip" && GridMenu.filled) || GridMenu.kind == "layer" || GridMenu.kind == "column": Line { }
+        if (GridMenu.kind == "clip" && GridMenu.filled) || GridMenu.kind == "layer" || GridMenu.kind == "column": ColorRow { }
+    }
+}
