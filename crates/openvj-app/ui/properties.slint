@@ -8,10 +8,14 @@ import { FlatButton, ToggleButton, TabButton, BlendPicker, PanelTitle, ModParam,
 import { Shadertoy } from "shadertoy.slint";
 import { Drag } from "drag.slint";
 import { Timeline, ClipTimeline } from "timeline.slint";
+import { FxMenu, FxMenuButton } from "fx_menu.slint";
 
-/// One effect in a chain: header with bypass, reorder and remove, then its parameters.
+/// One effect in a chain: header with bypass, menu, reorder and remove, then its parameters.
+/// Clicking the header selects the card for Cmd+C / Cmd+V / Cmd+D.
 component EffectCard inherits Rectangle {
     in property <EffectData> data;
+    // The chain's scope (or the Transform's) and the card's place in it, for the menu.
+    in property <int> scope;
     in property <int> index;
     in property <int> count;
     /// The fixed Transform: no number, and it can't be moved or removed.
@@ -30,7 +34,7 @@ component EffectCard inherits Rectangle {
     border-radius: Theme.radius;
     background: Theme.panel-2;
     border-width: 1px;
-    border-color: root.data.enabled ? Theme.separator : Theme.track;
+    border-color: FxMenu.is-selected(root.scope, root.index) ? Theme.accent : root.data.enabled ? Theme.separator : Theme.track;
 
     VerticalLayout {
         padding: 6px;
@@ -53,6 +57,15 @@ component EffectCard inherits Rectangle {
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
+                TouchArea {
+                    clicked => { FxMenu.select(root.scope, root.index); }
+                }
+            }
+            FxMenuButton {
+                scope: root.scope;
+                index: root.index;
+                kind: root.data.kind;
+                fixed: root.fixed;
             }
             if root.data.source != "": ToggleButton {
                 text: "↗";
@@ -120,6 +133,13 @@ component EffectChain inherits Rectangle {
                 color: Theme.text-faint;
                 font-size: 10px;
             }
+            // Copy, paste and presets of the whole chain.
+            FxMenuButton {
+                y: -3px;
+                scope: root.scope;
+                index: -1;
+                has-effects: root.effects.length > 0;
+            }
         }
         if root.effects.length == 0 && root.transform.length == 0: Rectangle {
             border-radius: Theme.radius;
@@ -141,6 +161,8 @@ component EffectChain inherits Rectangle {
                 alignment: start;
                 for fx in root.transform: EffectCard {
                     data: fx;
+                    scope: root.transform-scope;
+                    index: 0;
                     fixed: true;
                     midi-prefix: "p:" + root.transform-scope + ":0:";
                     toggle => { root.effect-toggle(root.transform-scope, 0); }
@@ -158,6 +180,7 @@ component EffectChain inherits Rectangle {
                 }
                 for fx[i] in root.effects: EffectCard {
                     data: fx;
+                    scope: root.scope;
                     index: i;
                     count: root.effects.length;
                     midi-prefix: "p:" + root.scope + ":" + i + ":";
