@@ -26,6 +26,11 @@ const MERGE_WINDOW: Duration = Duration::from_millis(800);
 /// Saved values that follow the tempo, not the VJ's edits.
 const NOT_EDITS: &[&str] = &["bpm"];
 
+/// View state saved with the composition (a folded layer or group) isn't an edit either.
+fn is_view_state(path: &str) -> bool {
+    path.ends_with("/folded")
+}
+
 /// One value an edit changed, by its JSON pointer path (without the leading `/`). `None`
 /// is a value that wasn't there.
 #[derive(Clone)]
@@ -95,7 +100,7 @@ impl History {
         }
         let mut paths = Vec::new();
         diff_paths(&before, &after, String::new(), &mut paths);
-        paths.retain(|p| !NOT_EDITS.contains(&p.as_str()));
+        paths.retain(|p| !NOT_EDITS.contains(&p.as_str()) && !is_view_state(p));
         if paths.is_empty() {
             return;
         }
@@ -345,6 +350,13 @@ mod tests {
     fn tempo_is_not_a_step() {
         let (mut h, mut c) = (History::new(), comp());
         edit(&mut h, &mut c, Instant::now(), |c| c.bpm = 140.0);
+        assert!(!h.can_undo());
+    }
+
+    #[test]
+    fn folding_is_not_a_step() {
+        let (mut h, mut c) = (History::new(), comp());
+        edit(&mut h, &mut c, Instant::now(), |c| c.layers[0].folded = true);
         assert!(!h.can_undo());
     }
 
