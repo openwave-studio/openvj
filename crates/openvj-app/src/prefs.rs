@@ -58,6 +58,16 @@ pub fn flag(key: &str) -> bool {
     read().get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
+/// A saved number, `None` when unset.
+pub fn number(key: &str) -> Option<f64> {
+    read().get(key).and_then(|v| v.as_f64())
+}
+
+/// Remembers a number for next launch.
+pub fn set_number(key: &str, value: f64) {
+    set(key, value.into());
+}
+
 /// Remembers an on/off preference for next launch.
 pub fn set_flag(key: &str, on: bool) {
     set(key, on.into());

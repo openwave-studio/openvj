@@ -1,6 +1,6 @@
 import { LineEdit, ScrollView, ListView } from "std-widgets.slint";
 import { Theme, CloseIcon } from "theme.slint";
-import { Scope, BlendHeadings, ModNames, AudioLevels, MidiLearn, ParamData, EffectData, CellData, LayerData, ColumnData, DeckData, BrowserItem } from "state.slint";
+import { Scope, BlendHeadings, ModNames, AudioLevels, MidiLearn, ParamData, EffectData, CellData, LayerData, GroupRowData, ColumnData, DeckData, BrowserItem } from "state.slint";
 import { Fader, ToggleButton, FlatButton, BlendPicker, PanelTitle, Monitor, BandMeters, MidiSpot } from "controls.slint";
 import { PropertiesPanel } from "properties.slint";
 import { TabButton } from "controls.slint";
@@ -32,9 +32,11 @@ component ClipCell inherits Rectangle {
     callback pressed();
     callback released();
     callback right-clicked();
+    // In a folded layer: a slim bar with the clip's name.
+    in property <bool> folded;
 
     width: Theme.cell-w;
-    height: Theme.cell-h;
+    height: root.folded ? Theme.fold-h : Theme.cell-h;
     border-radius: Theme.radius-small;
     // An effect only lands on a filled slot.
     property <bool> accepts: Drag.kind == "source" || (Drag.kind == "effect" && root.data.filled)
@@ -43,7 +45,34 @@ component ClipCell inherits Rectangle {
     border-width: drop.has-drag || root.data.selected || root.data.playing ? 2px : 1px;
     border-color: drop.has-drag ? Theme.accent : root.data.playing ? Theme.playing : root.data.selected ? Theme.selected : (ta.has-hover ? Theme.border : Theme.separator);
 
-    if root.data.filled: VerticalLayout {
+    if root.data.filled && root.folded: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 2px;
+        background: root.data.playing ? Theme.playing.with-alpha(0.14) : transparent;
+        Rectangle {
+            x: 2px;
+            y: 3px;
+            width: 3px;
+            height: parent.height - 6px;
+            border-radius: 1px;
+            background: root.data.error ? Theme.warn : Theme.kind-color(root.data.kind);
+        }
+        Text {
+            x: 10px;
+            width: parent.width - 14px;
+            height: parent.height;
+            text: root.data.name;
+            color: root.data.playing ? Theme.playing : Theme.text;
+            font-size: Theme.font-small;
+            font-weight: root.data.playing ? 600 : 400;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+    if root.data.filled && !root.folded: VerticalLayout {
         padding: root.data.playing || root.data.selected ? 2px : 1px;
         spacing: 0;
         Rectangle {
@@ -123,7 +152,7 @@ component ClipCell inherits Rectangle {
     if !root.data.filled && !drop.has-drag: Text {
         text: "+";
         color: ta.has-hover || root.data.selected ? Theme.text-dim : Theme.tick;
-        font-size: 16px;
+        font-size: root.folded ? 11px : 16px;
         font-weight: 300;
     }
     if drop.has-drag: Rectangle {
@@ -190,6 +219,30 @@ component ClipCell inherits Rectangle {
     }
 }
 
+/// The arrow that folds and unfolds a layer or a group in the clip grid.
+component FoldArrow inherits Rectangle {
+    in property <bool> folded;
+    in property <color> tint: Theme.text-dim;
+    callback clicked();
+
+    width: 14px;
+    height: 20px;
+    border-radius: 3px;
+    background: fold-ta.has-hover ? #ffffff10 : transparent;
+    Path {
+        width: 8px;
+        height: 8px;
+        viewbox-width: 8;
+        viewbox-height: 8;
+        commands: root.folded ? "M 2 0 L 7 4 L 2 8 Z" : "M 0 2 L 8 2 L 4 7 Z";
+        fill: fold-ta.has-hover ? Theme.text : root.tint;
+    }
+    fold-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component LayerStrip inherits Rectangle {
     in property <LayerData> data;
     in property <[string]> blend-modes;
@@ -199,12 +252,13 @@ component LayerStrip inherits Rectangle {
     callback bypass();
     callback solo();
     callback clear();
+    callback fold();
     // Dropped from the browser or library: an effect goes on the layer, a source into
     // the layer's first empty slot.
     callback dropped(string, bool);
 
     width: Theme.strip-w;
-    height: Theme.cell-h;
+    height: root.data.folded ? Theme.fold-h : Theme.cell-h;
     border-radius: Theme.radius-small;
     background: drop.has-drag ? Theme.accent-dim : root.data.selected ? Theme.raised : Theme.panel;
     border-width: drop.has-drag ? 2px : 1px;
@@ -226,7 +280,7 @@ component LayerStrip inherits Rectangle {
         }
     }
 
-    // Layers in a group share a coloured edge and show the group's name.
+    // Layers in a group share a coloured edge under the group's row.
     if root.data.group != "": Rectangle {
         x: 0;
         width: 3px;
@@ -234,20 +288,20 @@ component LayerStrip inherits Rectangle {
         border-radius: 1px;
         background: Theme.link;
     }
-    if root.data.group != "": Text {
-        x: parent.width - self.width - 8px;
-        y: parent.height - self.height - 2px;
-        text: root.data.group;
-        color: Theme.link;
-        font-size: 8px;
-        font-weight: 700;
-    }
-
     VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
+        padding-left: 6px;
+        padding-right: 8px;
+        padding-top: root.data.folded ? 3px : 10px;
+        padding-bottom: root.data.folded ? 3px : 10px;
+        spacing: 10px;
+        alignment: start;
         HorizontalLayout {
+            height: 20px;
             spacing: 6px;
+            FoldArrow {
+                folded: root.data.folded;
+                clicked => { root.fold(); }
+            }
             Rectangle {
                 width: 8px;
                 height: 8px;
@@ -312,18 +366,25 @@ component LayerStrip inherits Rectangle {
                 clicked => { root.clear(); }
             }
         }
-        Fader {
-            label: "Opacity";
-            value: root.data.opacity;
-            live: root.data.live-opacity;
-            midi-id: "opacity:" + root.data.index;
-            changed(v) => { root.opacity-changed(v); }
-        }
-        BlendPicker {
-            modes: root.blend-modes;
-            blend-sections: true;
-            current: root.data.blend;
-            picked(i) => { root.blend(i); }
+        if !root.data.folded: HorizontalLayout {
+            height: 22px;
+            padding-left: 2px;
+            spacing: 8px;
+            Fader {
+                y: 1px;
+                horizontal-stretch: 1;
+                value: root.data.opacity;
+                live: root.data.live-opacity;
+                midi-id: "opacity:" + root.data.index;
+                changed(v) => { root.opacity-changed(v); }
+            }
+            BlendPicker {
+                width: 88px;
+                modes: root.blend-modes;
+                blend-sections: true;
+                current: root.data.blend;
+                picked(i) => { root.blend(i); }
+            }
         }
     }
     if drop.has-drag: Rectangle {
@@ -341,6 +402,102 @@ component LayerStrip inherits Rectangle {
             font-weight: 600;
             overflow: elide;
             horizontal-alignment: center;
+        }
+    }
+}
+
+/// A layer group's header in the clip grid, as in Resolume: fold, name, bypass, solo,
+/// eject, opacity and blend mode. Its column triggers are drawn by the grid.
+component GroupStrip inherits Rectangle {
+    in property <GroupRowData> data;
+    in property <[string]> blend-modes;
+    callback select();
+    callback opacity-changed(float);
+    callback blend(int);
+    callback bypass();
+    callback solo();
+    callback clear();
+    callback fold();
+
+    width: Theme.strip-w;
+    height: Theme.group-h;
+    border-radius: Theme.radius-small;
+    background: Theme.link.with-alpha(root.data.selected ? 0.16 : 0.08);
+    border-width: 1px;
+    border-color: root.data.selected ? Theme.link : Theme.link.with-alpha(0.45);
+
+    TouchArea {
+        clicked => { root.select(); }
+    }
+    VerticalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 4px;
+        alignment: start;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 6px;
+            FoldArrow {
+                folded: root.data.folded;
+                tint: Theme.link;
+                clicked => { root.fold(); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.data.name;
+                color: root.data.bypass ? Theme.text-faint : Theme.link;
+                font-size: 12px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.data.layers + (root.data.layers == 1 ? " layer" : " layers");
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            ToggleButton {
+                text: "B";
+                checked: root.data.bypass;
+                on-color: Theme.warn;
+                midi-id: "gbypass:" + root.data.index;
+                clicked => { root.bypass(); }
+            }
+            ToggleButton {
+                text: "S";
+                checked: root.data.solo;
+                on-color: Theme.accent;
+                midi-id: "gsolo:" + root.data.index;
+                clicked => { root.solo(); }
+            }
+            ToggleButton {
+                text: "X";
+                clicked => { root.clear(); }
+            }
+        }
+        HorizontalLayout {
+            height: 22px;
+            padding-left: 2px;
+            spacing: 8px;
+            Fader {
+                y: 1px;
+                horizontal-stretch: 1;
+                fill: Theme.link;
+                value: root.data.opacity;
+                live: root.data.live-opacity;
+                midi-id: "gopacity:" + root.data.index;
+                changed(v) => { root.opacity-changed(v); }
+            }
+            BlendPicker {
+                width: 88px;
+                modes: root.blend-modes;
+                blend-sections: true;
+                current: root.data.blend;
+                picked(i) => { root.blend(i); }
+            }
         }
     }
 }
@@ -477,27 +634,37 @@ component ClipGrid inherits Rectangle {
     callback layer-bypass(int);
     callback layer-solo(int);
     callback layer-clear(int);
+    callback layer-fold(int);
+    callback group-selected(int);
+    callback group-opacity(int, float);
+    callback group-blend(int, int);
+    callback group-bypass(int);
+    callback group-solo(int);
+    callback group-clear(int);
+    callback group-fold(int);
+    callback group-column(int, int);
     callback clear-all();
     callback add-layer();
     callback add-column();
 
     background: Theme.bg;
 
-    ScrollView {
+    scroll := ScrollView {
         content-width: Theme.strip-w + Theme.gap + root.columns.length * (Theme.cell-w + Theme.gap) + 60px;
-        content-height: Theme.header-h + Theme.gap + root.layers.length * (Theme.cell-h + Theme.gap) + 40px;
+        content-height: rows.preferred-height + 16px;
 
-        VerticalLayout {
+        rows := VerticalLayout {
             x: 0;
             y: 0;
-            spacing: Theme.gap;
+            spacing: 0;
             alignment: start;
 
             // Column headers.
             HorizontalLayout {
                 spacing: Theme.gap;
+                padding-bottom: Theme.gap;
                 alignment: start;
-                height: Theme.header-h;
+                height: Theme.header-h + Theme.gap;
                 Rectangle {
                     width: Theme.strip-w;
                     border-radius: Theme.radius-small;
@@ -570,31 +737,76 @@ component ClipGrid inherits Rectangle {
                 }
             }
 
-            // Layers, top of the mix first.
-            for layer in root.layers: HorizontalLayout {
-                spacing: Theme.gap;
-                alignment: start;
-                height: Theme.cell-h;
-                LayerStrip {
-                    data: layer;
-                    blend-modes: root.blend-modes;
-                    select => { root.layer-selected(layer.index); }
-                    opacity-changed(v) => { root.layer-opacity(layer.index, v); }
-                    blend(i) => { root.layer-blend(layer.index, i); }
-                    bypass => { root.layer-bypass(layer.index); }
-                    solo => { root.layer-solo(layer.index); }
-                    clear => { root.layer-clear(layer.index); }
-                    dropped(item, copy) => { Drag.dropped-on-layer(item, layer.index, copy); }
+            // Layers, top of the mix first. A group's header row sits above its top layer,
+            // and a folded group's layers have no row.
+            for layer in root.layers: VerticalLayout {
+                spacing: 0;
+                if layer.group-head: HorizontalLayout {
+                    spacing: Theme.gap;
+                    padding-bottom: Theme.gap;
+                    alignment: start;
+                    height: Theme.group-h + Theme.gap;
+                    GroupStrip {
+                        data: layer.group-row;
+                        blend-modes: root.blend-modes;
+                        select => { root.group-selected(layer.group-row.index); }
+                        opacity-changed(v) => { root.group-opacity(layer.group-row.index, v); }
+                        blend(i) => { root.group-blend(layer.group-row.index, i); }
+                        bypass => { root.group-bypass(layer.group-row.index); }
+                        solo => { root.group-solo(layer.group-row.index); }
+                        clear => { root.group-clear(layer.group-row.index); }
+                        fold => { root.group-fold(layer.group-row.index); }
+                    }
+                    // One trigger per column: launches that column in the group only.
+                    for state[c] in layer.group-row.columns: Rectangle {
+                        width: Theme.cell-w;
+                        border-radius: Theme.radius-small;
+                        background: gcol-ta.pressed ? Theme.pressed : state == 2 ? Theme.link.with-alpha(0.18) : gcol-ta.has-hover ? Theme.link.with-alpha(0.10) : Theme.link.with-alpha(0.04);
+                        border-width: 1px;
+                        border-color: state == 2 ? Theme.link : Theme.link.with-alpha(state == 1 ? 0.35 : 0.15);
+                        Path {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 9px;
+                            height: 10px;
+                            viewbox-width: 9;
+                            viewbox-height: 10;
+                            commands: "M 0 0 L 9 5 L 0 10 Z";
+                            fill: state == 2 ? Theme.link : Theme.link.with-alpha(state == 1 ? 0.7 : 0.25);
+                        }
+                        gcol-ta := TouchArea {
+                            clicked => { root.group-column(layer.group-row.index, c); }
+                        }
+                    }
                 }
-                for cell[c] in layer.cells: ClipCell {
-                    data: cell;
-                    slot-id: "clip:" + layer.index + ":" + c;
-                    dropped(item, copy) => { Drag.dropped-on-slot(item, layer.index, c, copy); }
-                    midi-id: cell.filled ? "clip:" + layer.index + ":" + c : "";
-                    clicked => { root.cell-clicked(layer.index, c); }
-                    pressed => { root.cell-pressed(layer.index, c); }
-                    released => { root.cell-released(layer.index, c); }
-                    right-clicked => { root.cell-right-clicked(layer.index, c); }
+                if !layer.hidden: HorizontalLayout {
+                    spacing: Theme.gap;
+                    padding-bottom: Theme.gap;
+                    alignment: start;
+                    height: (layer.folded ? Theme.fold-h : Theme.cell-h) + Theme.gap;
+                    LayerStrip {
+                        data: layer;
+                        blend-modes: root.blend-modes;
+                        select => { root.layer-selected(layer.index); }
+                        opacity-changed(v) => { root.layer-opacity(layer.index, v); }
+                        blend(i) => { root.layer-blend(layer.index, i); }
+                        bypass => { root.layer-bypass(layer.index); }
+                        solo => { root.layer-solo(layer.index); }
+                        clear => { root.layer-clear(layer.index); }
+                        fold => { root.layer-fold(layer.index); }
+                        dropped(item, copy) => { Drag.dropped-on-layer(item, layer.index, copy); }
+                    }
+                    for cell[c] in layer.cells: ClipCell {
+                        data: cell;
+                        folded: layer.folded;
+                        slot-id: "clip:" + layer.index + ":" + c;
+                        dropped(item, copy) => { Drag.dropped-on-slot(item, layer.index, c, copy); }
+                        midi-id: cell.filled ? "clip:" + layer.index + ":" + c : "";
+                        clicked => { root.cell-clicked(layer.index, c); }
+                        pressed => { root.cell-pressed(layer.index, c); }
+                        released => { root.cell-released(layer.index, c); }
+                        right-clicked => { root.cell-right-clicked(layer.index, c); }
+                    }
                 }
             }
 
@@ -607,6 +819,16 @@ component ClipGrid inherits Rectangle {
                 }
             }
         }
+    }
+    // Shows there is more below (or above) when the layers don't fit.
+    if scroll.content-height > scroll.visible-height + 1px: Rectangle {
+        property <float> shown: scroll.visible-height / scroll.content-height;
+        x: root.width - 5px;
+        y: Theme.header-h + (root.height - Theme.header-h) * (-scroll.content-y / scroll.content-height);
+        width: 4px;
+        height: max(24px, (root.height - Theme.header-h) * self.shown);
+        border-radius: 2px;
+        background: Theme.text-faint;
     }
 }
 
@@ -1466,6 +1688,18 @@ export component MainWindow inherits Window {
     callback cell-pressed(int, int);
     callback cell-released(int, int);
     callback cell-right-clicked(int, int);
+    callback layer-fold(int);
+    callback grid-group-selected(int);
+    callback grid-group-opacity(int, float);
+    callback grid-group-blend(int, int);
+    callback grid-group-bypass(int);
+    callback grid-group-solo(int);
+    callback grid-group-clear(int);
+    callback grid-group-fold(int);
+    callback grid-group-column(int, int);
+    // Mixer: height of the properties dock, set by dragging the divider above it.
+    in-out property <length> dock-h: 318px;
+    callback dock-resized(float);
     callback column-clicked(int);
     callback layer-selected(int);
     callback layer-opacity(int, float);
@@ -1861,6 +2095,7 @@ export component MainWindow inherits Window {
             if root.layout == Layouts.mixer: HorizontalLayout {
                 vertical-stretch: 1;
                 padding: 8px;
+                padding-bottom: 0px;
                 spacing: 8px;
 
                 // The expanded library lies over the clip grid. While something is dragged out
@@ -1888,6 +2123,15 @@ export component MainWindow inherits Window {
                     layer-bypass(l) => { root.layer-bypass(l); }
                     layer-solo(l) => { root.layer-solo(l); }
                     layer-clear(l) => { root.layer-clear(l); }
+                    layer-fold(l) => { root.layer-fold(l); }
+                    group-selected(g) => { root.grid-group-selected(g); keys.focus(); }
+                    group-opacity(g, v) => { root.grid-group-opacity(g, v); }
+                    group-blend(g, b) => { root.grid-group-blend(g, b); }
+                    group-bypass(g) => { root.grid-group-bypass(g); }
+                    group-solo(g) => { root.grid-group-solo(g); }
+                    group-clear(g) => { root.grid-group-clear(g); }
+                    group-fold(g) => { root.grid-group-fold(g); }
+                    group-column(g, c) => { root.grid-group-column(g, c); keys.focus(); }
                     clear-all => { root.clear-all(); }
                     add-layer => { root.add-layer(); }
                     add-column => { root.add-column(); }
@@ -1951,9 +2195,43 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // Mixer: drag the divider to give the grid or the properties dock more room.
+            if root.layout == Layouts.mixer: Rectangle {
+                property <length> start-h;
+                property <length> start-y;
+                height: 8px;
+                Rectangle {
+                    width: 44px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: divider-ta.pressed ? Theme.accent : divider-ta.has-hover ? Theme.text-dim : Theme.separator;
+                }
+                divider-ta := TouchArea {
+                    mouse-cursor: row-resize;
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            parent.start-h = root.dock-h;
+                            parent.start-y = self.absolute-position.y + self.mouse-y;
+                        }
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                            root.dock-resized(root.dock-h / 1px);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.dock-h = clamp(parent.start-h - (self.absolute-position.y + self.mouse-y - parent.start-y), 200px, max(200px, root.height - 320px));
+                        }
+                    }
+                    double-clicked => {
+                        root.dock-h = 318px;
+                        root.dock-resized(318);
+                    }
+                }
+            }
+
             // Mixer: properties dock and browser.
             if root.layout == Layouts.mixer: HorizontalLayout {
-                height: 318px;
+                height: root.dock-h;
                 padding-left: 8px;
                 padding-right: 8px;
                 padding-bottom: 8px;
