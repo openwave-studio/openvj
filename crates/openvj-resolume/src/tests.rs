@@ -557,3 +557,48 @@ fn reports_blend_modes_without_an_equivalent() {
     assert_eq!(c.layers[1].blend, BlendMode::Normal);
     assert!(report.notes.iter().any(|n| n.contains("\"Wipe Ellipse\" isn't available")));
 }
+
+#[test]
+fn imports_audio_track_volumes_and_separate_audio_files() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<Composition name="Composition" numDecks="1" currentDeckIndex="0" numLayers="2" numColumns="2">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="22" microVersion="0"/>
+  <CompositionInfo name="AV" width="1280" height="720"/>
+  <AudioTrack name="AudioTrack">
+    <Params name="Params"><ParamRange name="Volume" T="DOUBLE" default="0" value="-6"/></Params>
+  </AudioTrack>
+  <Layer name="Layer" layerIndex="0"/>
+  <Layer name="Layer" layerIndex="1">
+    <AudioTrack name="AudioTrack">
+      <Params name="Params"><ParamRange name="Volume" T="DOUBLE" default="0" value="-3.0159079326999211901"/></Params>
+    </AudioTrack>
+  </Layer>
+  <Deck name="Deck" deckIndex="0">
+    <Clip layerIndex="0" columnIndex="0">
+      <PreloadData><AudioFile value="/media/AV/Beat 001.wav"/><VideoFile value="/media/AV/Beat 001.mov"/></PreloadData>
+      <AudioTrack name="AudioTrack">
+        <Params name="Params">
+          <ParamRange name="Volume" T="DOUBLE" default="0" value="1.9694212555857826263"/>
+          <ParamRange name="Pan" T="DOUBLE" default="0" value="-0.5"/>
+        </Params>
+        <PrimarySource><AudioFileSource FileName="/media/AV/Beat 001.wav"/></PrimarySource>
+      </AudioTrack>
+      <VideoTrack><PrimarySource><VideoSource type="VideoFormatReaderSource"/></PrimarySource></VideoTrack>
+    </Clip>
+    <Clip layerIndex="1" columnIndex="0">
+      <PreloadData><AudioFile value="/media/clip.mov"/><VideoFile value="/media/clip.mov"/></PreloadData>
+      <VideoTrack><PrimarySource><VideoSource type="VideoFormatReaderSource"/></PrimarySource></VideoTrack>
+    </Clip>
+  </Deck>
+</Composition>"#;
+    let c = import_str(xml).unwrap().composition;
+    assert_eq!(c.volume_db, -6.0);
+    assert_eq!(c.layers[0].volume_db, 0.0);
+    assert!((c.layers[1].volume_db + 3.016).abs() < 1e-3);
+    let av = c.clip(0, 0).unwrap();
+    assert!((av.audio.volume_db - 1.969).abs() < 1e-3);
+    assert_eq!(av.audio.pan, -0.5);
+    assert_eq!(av.audio.file.as_deref(), Some(Path::new("/media/AV/Beat 001.wav")));
+    let own = c.clip(1, 0).unwrap();
+    assert_eq!(own.audio, openvj_core::ClipAudio::default(), "a movie's own sound needs no separate file");
+}

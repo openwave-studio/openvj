@@ -384,6 +384,9 @@ pub struct Clip {
     /// How launching the clip behaves.
     #[serde(default, skip_serializing_if = "is_default")]
     pub trigger: TriggerStyle,
+    /// Volume and pan of the clip's sound (Resolume's clip Audio Track).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub audio: crate::ClipAudio,
     /// In point, in seconds into the video file: playback starts here. `None` = the start.
     /// Only videos use it, like Resolume's In/Out points on the clip timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -461,6 +464,7 @@ impl Clip {
             macros: Vec::new(),
             autopilot: Autopilot::Off,
             trigger: TriggerStyle::Normal,
+            audio: crate::ClipAudio::default(),
             in_secs: None,
             out_secs: None,
             cues: [None; CUE_COUNT],
@@ -871,6 +875,10 @@ pub struct Layer {
     pub group: Option<usize>,
     #[serde(default)]
     pub crossfade: CrossfadeSide,
+    /// Volume of the layer's sound in dB (Resolume's layer Audio Track). The opacity fader
+    /// doesn't change the sound.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub volume_db: f32,
     /// Shown as a thin row in the clip grid. View state: saved, not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
     pub folded: bool,
@@ -927,6 +935,7 @@ impl Layer {
             overlay: None,
             group: None,
             crossfade: CrossfadeSide::None,
+            volume_db: 0.0,
             folded: false,
             color: None,
             clips: vec![None; columns],
@@ -1157,6 +1166,9 @@ pub struct Composition {
     /// 0..[`MAX_REACTIVITY`], like Synesthesia's Reactivity. 1 leaves them as analysed.
     #[serde(default = "default_reactivity")]
     pub reactivity: f32,
+    /// Master volume of all clip sound in dB (Resolume's composition Audio Track).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub volume_db: f32,
     next_id: u64,
     /// Clock reading from the last [`Composition::tick`]: (seconds, beat).
     #[serde(skip)]
@@ -1197,6 +1209,7 @@ impl Composition {
             groups: Vec::new(),
             crossfader: Crossfader::default(),
             reactivity: 1.0,
+            volume_db: 0.0,
             next_id: 1,
             clock: (0.0, 0.0),
         };

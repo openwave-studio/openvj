@@ -155,6 +155,9 @@ pub fn import_str(xml: &str) -> Result<Imported, String> {
             refs.effects.insert((None, name), i);
         });
     }
+    if let Some(db) = audio_param(root, "Volume") {
+        comp.volume_db = db;
+    }
 
     // Layers sit bottom-up in both apps: Resolume's layerIndex 0 is openVJ's layer 0.
     // Groups come before their layers, which refer to them by position.
@@ -198,6 +201,9 @@ pub fn import_str(xml: &str) -> Result<Imported, String> {
         layer.bypass = track.bypass;
         layer.solo = track.solo;
         layer.group = attr_usize(*node, "layerGroup").filter(|&g| g < comp.groups.len());
+        if let Some(db) = audio_param(*node, "Volume") {
+            layer.volume_db = db;
+        }
         // Resolume's crossfader groups: 0 none, 1 side A, 2 side B.
         layer.crossfade = match param_f64(*node, "CrossFaderGroup").map(|v| v.round() as i64) {
             Some(1) => CrossfadeSide::A,
@@ -308,6 +314,7 @@ fn import_clip(comp: &mut Composition, node: Node, report: &mut ImportReport) {
         clip.speed = speed as f32;
     }
     transport(clip, node, &label, report);
+    clip_audio(clip, node);
     report.clips += 1;
     if let Some(vt) = child(node, "VideoTrack") {
         let (width, height) = (comp.width, comp.height);
@@ -316,6 +323,37 @@ fn import_clip(comp: &mut Composition, node: Node, report: &mut ImportReport) {
         clip.effects = effect_chain(vt, width, height, &label, Some(&mut transform), report, &mut |_, _| {});
         clip.transform = transform;
         report.effects += clip.effects.len();
+    }
+}
+
+/// A volume or pan of an element's Audio Track, clamped to openVJ's range.
+fn audio_param(node: Node, name: &str) -> Option<f32> {
+    let v = param_f64(child(node, "AudioTrack")?, name)? as f32;
+    Some(match name {
+        "Volume" => v.clamp(openvj_core::MIN_DB, openvj_core::MAX_DB),
+        _ => v.clamp(-1.0, 1.0),
+    })
+}
+
+/// A clip's Audio Track: volume, pan, and the audio file of an AV clip whose sound is a
+/// separate file from its video (Resolume's `Beat 001.wav` next to `Beat 001.mov`).
+fn clip_audio(clip: &mut Clip, node: Node) {
+    if let Some(db) = audio_param(node, "Volume") {
+        clip.audio.volume_db = db;
+    }
+    if let Some(pan) = audio_param(node, "Pan") {
+        clip.audio.pan = pan;
+    }
+    let audio = node
+        .descendants()
+        .find(|n| n.has_tag_name("AudioFile"))
+        .and_then(|n| n.attribute("value"))
+        .or_else(|| node.descendants().find(|n| n.has_tag_name("AudioFileSource"))?.attribute("FileName"))
+        .filter(|a| !a.is_empty());
+    if let (Some(audio), Some(video)) = (audio, clip.source.media_path())
+        && Path::new(audio) != video
+    {
+        clip.audio.file = Some(audio.into());
     }
 }
 
