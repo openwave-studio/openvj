@@ -11,6 +11,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.
 - **Effect presets** and **chain presets**, saved as `.ovjfx` files in `~/Documents/openVJ/Presets/Effects`.
 
+### Parameters
+
+- A **Noise loop** tempo shape in the map menu: a smooth, irregular movement that repeats exactly every cycle, so it loops on the phrase.
+
 ## [0.2.0] - 2026-11-27
 
 Four layouts to perform with, a library to sort hundreds of visuals, MilkDrop and Shadertoy, MIDI learn, OSC, undo, and more of Resolume's blend modes, effects and mapping.
