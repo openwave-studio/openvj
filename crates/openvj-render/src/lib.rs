@@ -13,6 +13,7 @@
 mod isf;
 mod mapping;
 mod milkdrop;
+mod shapes;
 mod thumbnails;
 
 use std::collections::{HashMap, HashSet};
@@ -202,6 +203,9 @@ enum Pipeline {
     Generator,
     Media,
     Blend,
+    /// The Shapes generator's instanced draw, and the pass after it (see shapes.rs).
+    Shapes,
+    Unpremultiply,
 }
 
 enum Draw {
@@ -230,6 +234,9 @@ struct Pass {
     uniforms: Uniforms,
     a: Option<wgpu::TextureView>,
     b: Option<wgpu::TextureView>,
+    /// Built-in draws: a fullscreen triangle once, unless a pass says otherwise.
+    vertices: u32,
+    instances: u32,
 }
 
 impl Pass {
@@ -253,6 +260,8 @@ impl Pass {
             uniforms,
             a,
             b,
+            vertices: 3,
+            instances: 1,
         }
     }
 }
@@ -345,6 +354,8 @@ pub struct Engine {
     shadertoy_audio_view: wgpu::TextureView,
     /// HDR targets by size, for drawing ISF generators meant for LDR targets.
     hdr_stand_ins: HashMap<(u32, u32), Target>,
+    /// The active colour pool, for the Shapes generator.
+    pool_strip: shapes::PoolStrip,
     /// Pictures Layer Router clips read, by input: each is written when its input has been
     /// drawn, so a router drawn before its input shows the previous frame. Only inputs a
     /// playing router uses are kept.
@@ -479,6 +490,8 @@ impl Engine {
             pipelines.insert((Pipeline::Blend, format), make("fs_blend", format));
         }
         pipelines.insert((Pipeline::Blend, SHARE), make("fs_blend", SHARE));
+        pipelines.extend(shapes::pipelines(&device, &pipeline_layout));
+        let pool_strip = shapes::PoolStrip::new(&device);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("openvj sampler"),
@@ -562,6 +575,7 @@ impl Engine {
             shadertoy_audio,
             shadertoy_audio_view,
             hdr_stand_ins: HashMap::new(),
+            pool_strip,
             routes: HashMap::new(),
             mapper,
             shared: None,
@@ -847,6 +861,8 @@ impl Engine {
                 uniforms: Uniforms::default(),
                 a: None,
                 b: None,
+                vertices: 3,
+                instances: 1,
             });
         }
         Some(m.target.clone())
@@ -928,6 +944,10 @@ impl Engine {
             passes.push(self.clip_pass(clip, time, inputs, target));
             return;
         };
+        if generator.kind == openvj_core::shapes::SHAPES_ID {
+            self.shapes_passes(passes, generator, inputs, target);
+            return;
+        }
         let key = generator.uid ^ (slot << 56);
         let blank = self.blank.clone();
         // ISF pipelines draw in HDR; LDR targets (preview, thumbnails) get a same-size HDR
@@ -1159,6 +1179,8 @@ impl Engine {
                 uniforms: Uniforms::default(),
                 a: None,
                 b: None,
+                vertices: 3,
+                instances: 1,
             });
             if let Some(name) = &pass.target {
                 let buf = state.buffers.get_mut(name).expect("created above");
@@ -1347,6 +1369,7 @@ impl Engine {
     pub fn render(&mut self, comp: &Composition, now: f64, inputs: &ModInputs, preview: Option<ClipId>) {
         // An auditioned library item takes the Preview from the selected clip.
         let preview = if self.audition.is_some() { None } else { preview };
+        self.show_pool(comp.colours.active());
         let thumbs_before = self.thumbs.len();
         for clip in comp.all_clips() {
             if clip.source.is_generator() || clip.source.is_live() {
@@ -1599,7 +1622,7 @@ impl Engine {
                     });
                     rp.set_pipeline(&self.pipelines[&(*kind, p.format)]);
                     rp.set_bind_group(0, &bind_group, &[(i as u64 * UNIFORM_STRIDE) as u32]);
-                    rp.draw(0..3, 0..1);
+                    rp.draw(0..p.vertices, 0..p.instances);
                 }
                 Draw::Isf { fx, blocks, textures } => {
                     let mut entries = Vec::new();
@@ -2505,6 +2528,103 @@ mod tests {
             let m = mean(&e.read_target(&thumb));
             assert!(m.iter().sum::<f32>() > 3.0, "{} is black: {m:?}", kind.name());
         }
+    }
+
+    /// A Shapes clip with the given choices (by input name and option index) and values.
+    fn shapes_comp(w: u32, h: u32, choices: &[(&str, usize)], reals: &[(&str, f32)]) -> Composition {
+        use openvj_core::isf::{InputType, choice_norm};
+        let mut fx = Effect::new(openvj_core::shapes::SHAPES_ID);
+        let ty = fx.ty().unwrap();
+        for (name, option) in choices {
+            let input = ty.def.inputs.iter().find(|i| i.name == *name).unwrap();
+            let InputType::Long { values, .. } = &input.ty else { panic!("{name} is not a choice") };
+            fx.param_mut(name).unwrap().value = choice_norm(*option, values.len());
+        }
+        for (name, v) in reals {
+            let input = ty.def.inputs.iter().find(|i| i.name == *name).unwrap();
+            fx.param_mut(name).unwrap().value = input.norm(0, *v);
+        }
+        let mut comp = Composition::new(w, h, 1, 1);
+        comp.set_clip(0, 0, ClipSource::Isf { generator: fx }).unwrap();
+        comp.trigger(0, 0, 0.0);
+        comp
+    }
+
+    #[test]
+    fn shapes_draw_in_every_layout_with_pool_colours() {
+        let Some(mut e) = engine(320, 180) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        // OPENVJ_SHAPES_DUMP=dir saves each picture as a .ppm, to look at.
+        let dump = std::env::var_os("OPENVJ_SHAPES_DUMP").map(std::path::PathBuf::from);
+        let layouts = ["grid", "hex", "circle", "polar", "spiral", "sphere"];
+        for (layout, name) in layouts.iter().enumerate() {
+            for shape in 0..6 {
+                // Count 96 (option 12), no wave, so every copy shows at its full size.
+                let mut comp = shapes_comp(
+                    320,
+                    180,
+                    &[("layout", layout), ("shape", shape), ("count", 12), ("style", shape % 3)],
+                    &[("scale_depth", 0.0)],
+                );
+                comp.colours.set_active(3);
+                e.render(&comp, 0.05, &inputs(0.05), None);
+                let px = e.read_target(e.output());
+                if let Some(dir) = &dump {
+                    let rgb: Vec<u8> = px.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+                    let mut file = b"P6 320 180 255\n".to_vec();
+                    file.extend(rgb);
+                    std::fs::write(dir.join(format!("{name}-{shape}.ppm")), file).unwrap();
+                }
+                let lit = px.chunks(4).filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 60).count();
+                assert!(lit > 600, "{name}, shape {shape}: only {lit} lit pixels");
+                // Away from the smoothed edges, lit pixels are the pool's colours (Neon).
+                let pool: Vec<[u8; 4]> = comp.colours.active().strip(256);
+                let near = |p: &[u8]| pool.iter().any(|c| (0..3).all(|k| p[k].abs_diff(c[k]) <= 3));
+                let bright = |p: &&[u8]| p[0] as u32 + p[1] as u32 + p[2] as u32 > 60;
+                let exact = px.chunks(4).filter(bright).filter(|p| near(p)).count();
+                // (Outlines and the small copies of the other layouts are mostly smoothed edge here.)
+                if shape % 3 == 0 && layout < 2 {
+                    assert!(exact * 2 > lit, "{name}, shape {shape}: {exact} of {lit} lit pixels in pool colours");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shapes_follow_the_wave_the_pool_and_the_count() {
+        let Some(mut e) = engine(160, 90) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let lit = |e: &mut Engine, comp: &Composition, beat: f64| {
+            let i = ModInputs { beat, ..Default::default() };
+            e.render(comp, beat, &i, None);
+            let px = e.read_target(e.output());
+            px.chunks(4).filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 60).count()
+        };
+        // A square wave on scale, nothing spread: all copies are large for half the cycle
+        // and gone for the other half (4 beats a cycle).
+        let comp = shapes_comp(160, 90, &[("wave", 3), ("shape", 1)], &[("scale_depth", 1.0), ("waves", 0.0)]);
+        let (big, small) = (lit(&mut e, &comp, 0.5), lit(&mut e, &comp, 2.5));
+        assert!(big > 2000 && small == 0, "square wave: {big} lit, then {small}");
+        // Spread from the centre, the two halves of a cycle light different copies.
+        let comp = shapes_comp(160, 90, &[("wave", 3), ("shape", 1)], &[("scale_depth", 1.0), ("waves", 2.0)]);
+        let (a, b) = (lit(&mut e, &comp, 0.5), lit(&mut e, &comp, 2.5));
+        assert!(a > 300 && b > 300, "spread wave: {a} and {b} lit");
+        // Another pool recolours the same picture.
+        let mut comp = shapes_comp(160, 90, &[], &[("scale_depth", 0.0)]);
+        comp.colours.set_active(1);
+        e.render(&comp, 0.0, &inputs(0.0), None);
+        let mono = e.read_target(e.output());
+        assert!(mono.chunks(4).all(|p| p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2), "Mono is grey");
+        comp.colours.set_active(4);
+        e.render(&comp, 0.0, &inputs(0.0), None);
+        assert!(e.read_target(e.output()).chunks(4).any(|p| p[0] > p[2].saturating_add(60)), "Fire is red");
+        // The largest count draws, on a sphere too (two instances a copy).
+        let comp = shapes_comp(160, 90, &[("count", 23), ("layout", 5)], &[]);
+        assert!(lit(&mut e, &comp, 0.3) > 500);
     }
 
     /// A 32×32 composition with a half-white, half-black image on one layer.

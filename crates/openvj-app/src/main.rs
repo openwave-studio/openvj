@@ -997,9 +997,15 @@ fn main() -> Result<()> {
             }
             frame_count += 1;
             // Debug aid, with OPENVJ_SNAPSHOT: the first-run MilkDrop offer stays out of the picture,
-            // and OPENVJ_SNAPSHOT_TAB=0..3 shows that properties tab (0 Composition, 1 Layer, 2 Clip).
+            // OPENVJ_SNAPSHOT_TAB=0..3 shows that properties tab (0 Composition, 1 Layer, 2 Clip)
+            // and OPENVJ_SNAPSHOT_CLIP=layer,column launches and selects that clip (from 0).
             if snapshot.is_some() && frame_count == 2 {
                 ui.global::<MilkPack>().set_open(false);
+                let cell = std::env::var("OPENVJ_SNAPSHOT_CLIP").ok();
+                let cell = cell.as_deref().and_then(|c| c.split_once(',')).map(|(l, c)| (l.parse(), c.parse()));
+                if let (Some((Ok(l), Ok(c))), Ok(mut a)) = (cell, app.try_borrow_mut()) {
+                    a.cell_clicked(l, c);
+                }
                 if let Some(tab) = std::env::var("OPENVJ_SNAPSHOT_TAB").ok().and_then(|t| t.parse().ok()) {
                     ui.set_props_tab(tab);
                 }

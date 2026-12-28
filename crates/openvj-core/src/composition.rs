@@ -1249,6 +1249,7 @@ impl Composition {
         for (layer, col, kind) in clips {
             comp.set_clip(layer, col, ClipSource::Generator { kind });
         }
+        comp.set_clip(0, 5, ClipSource::Isf { generator: crate::Effect::new(crate::shapes::SHAPES_ID) });
         comp.layers[1].blend = BlendMode::Multiply;
         comp.layers[1].opacity = 0.6;
         comp.layers[2].blend = BlendMode::Add;

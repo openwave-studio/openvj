@@ -26,6 +26,7 @@ mod palette;
 mod playback;
 mod playlist;
 pub mod shadertoy;
+pub mod shapes;
 mod song;
 mod sound;
 mod tempo;

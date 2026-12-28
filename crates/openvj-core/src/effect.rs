@@ -112,7 +112,12 @@ pub struct EffectLibrary {
 impl EffectLibrary {
     /// The built-in effects only.
     pub fn builtin() -> Self {
-        Self { types: builtin_types().to_vec(), generators: Vec::new(), errors: Vec::new(), generation: 0 }
+        Self {
+            types: builtin_types().to_vec(),
+            generators: builtin_generators().to_vec(),
+            errors: Vec::new(),
+            generation: 0,
+        }
     }
 
     /// Built-ins plus the given folder effects and errors.
@@ -123,9 +128,10 @@ impl EffectLibrary {
         lib
     }
 
-    /// Adds ISF generators (files without an `inputImage`).
+    /// Adds ISF generators (files without an `inputImage`), after the built-in ones.
     pub fn with_generators(mut self, generators: Vec<Arc<EffectType>>) -> Self {
-        self.generators = generators;
+        self.generators = builtin_generators().to_vec();
+        self.generators.extend(generators.into_iter().filter(|g| !is_builtin(g.id())));
         self
     }
 
@@ -166,7 +172,15 @@ fn normalise(s: &str) -> String {
 
 /// Ids of the built-in effects; folder files can't use them.
 pub fn is_builtin(id: &str) -> bool {
-    BUILTIN.iter().chain(HIDDEN).any(|(b, _)| *b == id)
+    BUILTIN.iter().chain(HIDDEN).chain(GENERATORS).any(|(b, _)| *b == id)
+}
+
+/// Built-in generators that are drawn natively and take their settings as ISF inputs.
+const GENERATORS: &[(&str, &str)] = &[(crate::shapes::SHAPES_ID, crate::shapes::SHAPES_ISF)];
+
+fn builtin_generators() -> &'static [Arc<EffectType>] {
+    static TYPES: std::sync::OnceLock<Vec<Arc<EffectType>>> = std::sync::OnceLock::new();
+    TYPES.get_or_init(|| parse_builtins(GENERATORS))
 }
 
 /// The parsed built-ins. Panics at first use if a built-in file doesn't parse (a test checks them).
