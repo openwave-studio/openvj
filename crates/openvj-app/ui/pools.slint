@@ -1,0 +1,156 @@
+// Colour pools on the Composition tab: the active pool, its swatches and their weights.
+// See openspec/specs/colour-pools and src/app/pools.rs.
+
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ParamData } from "state.slint";
+import { FlatButton, BlendPicker, PanelTitle, ModParam } from "controls.slint";
+
+export struct PoolSwatch {
+    color: color,
+    weight: int,
+}
+
+export global Pools {
+    // Every pool's name, and the active one.
+    in property <[string]> names;
+    in property <int> active;
+    in-out property <string> name;
+    in property <[PoolSwatch]> swatches;
+    // The swatch being edited.
+    in-out property <int> swatch;
+    // Hue, Saturation, Brightness and Weight of that swatch (rows 0 to 3).
+    in property <[ParamData]> params;
+    in property <bool> can-add;
+    in property <bool> can-remove;
+    in property <bool> can-delete;
+
+    callback picked(int);
+    callback renamed(string);
+    // The swatch being edited, the row and its value.
+    callback set(int, int, float);
+    // "prev" "next" "add" "remove" "duplicate" "delete" "image", with the swatch being edited.
+    callback action(string, int);
+}
+
+export component PoolSection inherits VerticalLayout {
+    callback done-editing();
+    spacing: 4px;
+
+    PanelTitle {
+        text: "COLOUR POOL";
+        height: 14px;
+    }
+
+    HorizontalLayout {
+        spacing: 4px;
+        height: 22px;
+        FlatButton {
+            text: "◀";
+            width: 24px;
+            height: 22px;
+            midi-id: "pool:prev";
+            clicked => { Pools.action("prev", Pools.swatch); }
+        }
+        BlendPicker {
+            height: 22px;
+            modes: Pools.names;
+            current: Pools.active;
+            picked(i) => { Pools.picked(i); }
+        }
+        FlatButton {
+            text: "▶";
+            width: 24px;
+            height: 22px;
+            midi-id: "pool:next";
+            clicked => { Pools.action("next", Pools.swatch); }
+        }
+    }
+
+    // Each colour as wide as its weight: what a source picking from the pool will show.
+    Rectangle {
+        height: 30px;
+        border-radius: Theme.radius;
+        clip: true;
+        HorizontalLayout {
+            for s[i] in Pools.swatches: Rectangle {
+                horizontal-stretch: s.weight;
+                min-width: 10px;
+                background: s.color;
+                Rectangle {
+                    visible: i == Pools.swatch;
+                    border-width: 2px;
+                    border-color: Theme.accent;
+                    border-radius: 2px;
+                }
+                Rectangle {
+                    visible: i == Pools.swatch;
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    border-width: 1px;
+                    border-color: #000000;
+                }
+                TouchArea {
+                    clicked => { Pools.swatch = i; }
+                }
+            }
+        }
+    }
+
+    for p in Pools.params: ModParam {
+        data: p;
+        set(i, v) => { Pools.set(Pools.swatch, i, v); }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        height: 22px;
+        alignment: start;
+        FlatButton {
+            text: "+ Colour";
+            height: 22px;
+            enabled: Pools.can-add;
+            clicked => { Pools.action("add", Pools.swatch); }
+        }
+        FlatButton {
+            text: "− Colour";
+            height: 22px;
+            enabled: Pools.can-remove;
+            clicked => { Pools.action("remove", Pools.swatch); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        height: 30px;
+        LineEdit {
+            text <=> Pools.name;
+            font-size: 11px;
+            accepted(t) => { Pools.renamed(t); root.done-editing(); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        height: 22px;
+        alignment: start;
+        FlatButton {
+            text: "Duplicate";
+            height: 22px;
+            clicked => { Pools.action("duplicate", Pools.swatch); }
+        }
+        FlatButton {
+            text: "From image…";
+            height: 22px;
+            clicked => { Pools.action("image", Pools.swatch); }
+        }
+        FlatButton {
+            text: "Delete";
+            height: 22px;
+            enabled: Pools.can-delete;
+            clicked => { Pools.action("delete", Pools.swatch); }
+        }
+    }
+}

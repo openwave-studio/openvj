@@ -291,6 +291,33 @@ fn main() -> Result<()> {
         g.on_presets(|kind| app::fx_preset_names(&kind));
     }
 
+    // Colour pools on the Composition tab (ui/pools.slint).
+    {
+        let g = ui.global::<Pools>();
+        macro_rules! pool {
+            ($setter:ident, |$app:ident $(, $arg:ident : $ty:ty)*| $body:expr) => {{
+                let (app, w, o) = (app.clone(), w.clone(), o.clone());
+                g.$setter(move |$($arg: $ty),*| with_app(&app, &w, &o, |$app| $body));
+            }};
+        }
+        pool!(on_picked, |a, i: i32| a.pool_pick(i.max(0) as usize));
+        pool!(on_renamed, |a, name: slint::SharedString| a.pool_renamed(&name));
+        pool!(on_set, |a, swatch: i32, row: i32, v: f32| a.pool_set(swatch.max(0) as usize, row.max(0) as usize, v));
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        g.on_action(move |action, swatch| {
+            if action == "image" {
+                let dialog = rfd::FileDialog::new()
+                    .add_filter("Image", &["png", "jpg", "jpeg"])
+                    .set_title("Make a colour pool from an image");
+                if let Some(path) = dialog.pick_file() {
+                    with_app(&app, &w, &o, |a| a.pool_from_image(&path));
+                }
+            } else {
+                with_app(&app, &w, &o, |a| a.pool_action(&action, swatch.max(0) as usize));
+            }
+        });
+    }
+
     // The clip grid's right-click menus (ui/grid_menu.slint).
     {
         let g = ui.global::<GridMenu>();
@@ -969,6 +996,14 @@ fn main() -> Result<()> {
                 a.sync_screen_outputs(&ui, &out, &mut screen_outputs);
             }
             frame_count += 1;
+            // Debug aid, with OPENVJ_SNAPSHOT: the first-run MilkDrop offer stays out of the picture,
+            // and OPENVJ_SNAPSHOT_TAB=0..3 shows that properties tab (0 Composition, 1 Layer, 2 Clip).
+            if snapshot.is_some() && frame_count == 2 {
+                ui.global::<MilkPack>().set_open(false);
+                if let Some(tab) = std::env::var("OPENVJ_SNAPSHOT_TAB").ok().and_then(|t| t.parse().ok()) {
+                    ui.set_props_tab(tab);
+                }
+            }
             // Debug aid: OPENVJ_SNAPSHOT=out.png saves a screenshot of the window after ~2 s and quits.
             if let Some(path) = snapshot.as_ref().filter(|_| frame_count == 120) {
                 match ui.window().take_snapshot() {

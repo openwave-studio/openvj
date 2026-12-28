@@ -41,6 +41,7 @@ use crate::{
 #[path = "fx_menu.rs"]
 mod fx_menu;
 mod grid_menu;
+mod pools;
 pub use fx_menu::preset_names as fx_preset_names;
 
 // The output mapping window's side of the app.
@@ -374,6 +375,11 @@ pub struct App {
     pub history: openvj_core::history::History,
     grid_dirty: bool,
     props_dirty: bool,
+    /// The hue, saturation and brightness last set on a pool colour (pool, swatch), kept so
+    /// a colour dragged to grey or black gets its hue back.
+    pool_hsv: Option<((usize, usize), [f32; 3])>,
+    /// The pool name last shown in its field, so typing there isn't overwritten.
+    pool_name_shown: Option<String>,
     /// [`EffectLibrary::generation`] the Effects tab shows.
     effects_generation: Option<u64>,
     /// Ids of the ISF generators in the Sources tab, after the built-ins, in row order.
@@ -527,6 +533,8 @@ impl App {
             history: openvj_core::history::History::new(),
             grid_dirty: true,
             props_dirty: true,
+            pool_hsv: None,
+            pool_name_shown: None,
             effects_generation: None,
             milk_generation: None,
             milk_pack_shown: crate::milk_pack::Progress::Idle,
@@ -1376,6 +1384,7 @@ impl App {
         }
         levels.set_level(self.analyzer.levels().level);
 
+        self.sync_pools(ui);
         let comp = &self.comp;
         let xf = comp.crossfader;
         update_model(
@@ -4747,6 +4756,8 @@ fn describe_target(comp: &Composition, target: MidiTarget) -> String {
             format!("Launch {name} ({}, column {})", layer_name(layer), column + 1)
         }
         MidiTarget::ColumnLaunch { column } => format!("Launch column {}", column + 1),
+        MidiTarget::PoolStep { forward: true } => "Next colour pool".into(),
+        MidiTarget::PoolStep { forward: false } => "Previous colour pool".into(),
         MidiTarget::EffectParam { effect: e, param } => {
             let (fx, what) = effect(e);
             let label = fx.and_then(|f| f.ty()).and_then(|t| t.channels.get(param).map(|c| c.label.clone()));
