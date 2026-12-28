@@ -61,11 +61,12 @@ pub enum ModSource {
     Pulse,
     Random,
     SmoothRandom,
+    NoiseLoop,
 }
 
 impl ModSource {
     /// In menu order: audio sources first, then tempo shapes (see [`ModSource::FIRST_TEMPO`]).
-    pub const ALL: [ModSource; 19] = [
+    pub const ALL: [ModSource; 20] = [
         ModSource::Off,
         ModSource::Bass,
         ModSource::LowMid,
@@ -85,6 +86,7 @@ impl ModSource {
         ModSource::Pulse,
         ModSource::Random,
         ModSource::SmoothRandom,
+        ModSource::NoiseLoop,
     ];
 
     pub fn name(self) -> &'static str {
@@ -108,6 +110,7 @@ impl ModSource {
             ModSource::Triangle => "Triangle",
             ModSource::Random => "Random",
             ModSource::SmoothRandom => "Smooth random",
+            ModSource::NoiseLoop => "Noise loop",
         }
     }
 
@@ -141,7 +144,7 @@ impl ModSource {
 
     /// True for the shapes that pick random values, which need a seed.
     pub fn is_random(self) -> bool {
-        matches!(self, ModSource::Random | ModSource::SmoothRandom)
+        matches!(self, ModSource::Random | ModSource::SmoothRandom | ModSource::NoiseLoop)
     }
 }
 
@@ -206,6 +209,7 @@ impl Modulation {
                 let t = phase * phase * (3.0 - 2.0 * phase);
                 random(cycle - 1.0) + (random(cycle) - random(cycle - 1.0)) * t
             }
+            ModSource::NoiseLoop => noise_loop(self.seed, phase),
             _ => 0.0,
         }
     }
@@ -267,6 +271,31 @@ fn random_unit(seed: u32, n: i64) -> f32 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
     (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Smooth noise that repeats exactly as `phase` goes 0..1: a walk once around a circle in a
+/// 2D noise field, as HYPE Processing's HNoiseLoop does. The seed picks the circle's place.
+fn noise_loop(seed: u32, phase: f32) -> f32 {
+    /// Larger circles cross more of the field, so the loop wobbles more often.
+    const RADIUS: f32 = 1.25;
+    let angle = phase * std::f32::consts::TAU;
+    let (x, y) = (RADIUS * angle.cos(), RADIUS * angle.sin());
+    // Two octaves; the centre sits away from the lattice origin so no seed is symmetric.
+    let n = (value_noise(seed, x + 7.3, y + 3.1) * 2.0 + value_noise(seed ^ 0x5bd1_e995, x * 2.0 + 1.7, y * 2.0 + 9.2))
+        / 3.0;
+    // Value noise bunches around the middle; stretch it to use the range.
+    (0.5 + (n - 0.5) * 2.2).clamp(0.0, 1.0)
+}
+
+/// 2D value noise in 0..1, smooth across lattice cells.
+fn value_noise(seed: u32, x: f32, y: f32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (tx, ty) = (fade(x - x0), fade(y - y0));
+    let corner = |dx: i64, dy: i64| random_unit(seed, (x0 as i64 + dx) * 0x1_0001 + (y0 as i64 + dy) * 0x9e37);
+    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * tx;
+    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * tx;
+    top + (bottom - top) * ty
 }
 
 /// Keeps the beat position continuous when the tempo changes.
@@ -384,6 +413,32 @@ mod tests {
         let seeded = Modulation { source: ModSource::Random, seed: 7, ..Default::default() };
         assert_ne!(seeded.signal(&inputs(2.5, [0.0; 4])), r(2.5));
         assert!(ModSource::ALL[ModSource::FIRST_TEMPO..].iter().all(|s| s.is_beat()));
+    }
+
+    #[test]
+    fn noise_loop_repeats_and_never_jumps() {
+        let m = |seed| Modulation { source: ModSource::NoiseLoop, beats: 4.0, seed, ..Default::default() };
+        let at = |seed, beat: f64| m(seed).signal(&inputs(beat, [0.0; 4]));
+        let (mut lo, mut hi, mut max_step) = (1.0f32, 0.0f32, 0.0f32);
+        for seed in [1, 7, 12345] {
+            let mut prev = at(seed, 0.0);
+            // Two cycles in steps of 1/240 beat (a frame at 60 fps and 15 BPM).
+            for i in 1..=1920 {
+                let beat = i as f64 / 240.0;
+                let v = at(seed, beat);
+                assert!((0.0..=1.0).contains(&v));
+                max_step = max_step.max((v - prev).abs());
+                assert!((v - at(seed, beat + 4.0)).abs() < 1e-4, "repeats every cycle");
+                (lo, hi, prev) = (lo.min(v), hi.max(v), v);
+            }
+        }
+        assert!(max_step < 0.03, "no jump, also where the cycle wraps: {max_step}");
+        assert!(hi - lo > 0.6, "uses most of the range: {lo}..{hi}");
+        assert!((at(1, 1.0) - at(7, 1.0)).abs() > 1e-3, "seeds differ");
+        assert!(ModSource::NoiseLoop.is_beat() && ModSource::NoiseLoop.is_random());
+        let json = serde_json::to_string(&m(3)).unwrap();
+        assert!(json.contains("\"noise_loop\""), "{json}");
+        assert_eq!(serde_json::from_str::<Modulation>(&json).unwrap(), m(3));
     }
 
     #[test]
