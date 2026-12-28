@@ -318,6 +318,24 @@ fn main() -> Result<()> {
         });
     }
 
+    // The Clip tab's pickers for a generator's image, picture and pool (ui/links.slint).
+    {
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        ui.global::<ClipLinks>().on_picked(move |key, index| {
+            let index = index.max(0) as usize;
+            let choice = app.try_borrow().ok().and_then(|a| a.link_choice(&key, index));
+            if choice == Some(app::LinkChoice::ChooseFile) {
+                let dialog =
+                    rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).set_title("Choose an image");
+                if let Some(path) = dialog.pick_file() {
+                    with_app(&app, &w, &o, |a| a.link_file(&key, &path));
+                }
+            } else {
+                with_app(&app, &w, &o, |a| a.link_pick(&key, index));
+            }
+        });
+    }
+
     // The clip grid's right-click menus (ui/grid_menu.slint).
     {
         let g = ui.global::<GridMenu>();

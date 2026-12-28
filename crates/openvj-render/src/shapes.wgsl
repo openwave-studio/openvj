@@ -9,7 +9,9 @@
 //   mode        spread | cycle << 8
 //   opacity     wave phase 0..1        opaque_base  wave cycles across the arrangement
 //   crop        scale, spin, fade and push depth
-//   tex_a       the colour pool, a strip one texel high
+//   uv_scale    x: 1 when tex_a is a picture to take colours from, y: image tint
+//   tex_a       the colour pool, a strip one texel high, or that picture
+//   tex_b       the image drawn as the shape (shape 6)
 
 struct Uniforms {
     res: vec2f,
@@ -39,6 +41,8 @@ struct VOut {
     @location(0) local: vec2f,
     // Where in the pool strip the fill and the outline colours are, and the opacity.
     @location(1) @interpolate(flat) look: vec3f,
+    // Where the copy rests in the picture, for colours taken from one.
+    @location(2) @interpolate(flat) at: vec2f,
 };
 
 // The same hash as `unit_hash` in openvj-core/src/palette.rs (PCG).
@@ -178,6 +182,7 @@ fn vs_shapes(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32)
     let w = wave_at((u.kind >> 24u) & 0xffu, phase, cycle, copy);
     let swing = w * 2.0 - 1.0;
 
+    let home = vec2f(p.x / aspect * 0.5 + 0.5, 0.5 - p.y * 0.5);
     let depth = u.crop;
     var size = rest.w * u.params.y * max(1.0 + depth.x * swing, 0.0);
     let spin = depth.y * w * TAU;
@@ -204,6 +209,7 @@ fn vs_shapes(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32)
     }
     o.local = corner;
     o.look = vec3f(pcg(copy, 0u), pcg(copy, 1u), alpha);
+    o.at = home;
     return o;
 }
 
@@ -249,18 +255,31 @@ fn pool_colour(at: f32) -> vec3f {
 // Premultiplied colour, blended over the copies drawn before.
 @fragment
 fn fs_shapes(in: VOut) -> @location(0) vec4f {
-    let d = shape_distance(u.kind & 0xffu, in.local);
+    let shape = u.kind & 0xffu;
+    let from_picture = u.uv_scale.x > 0.5;
+    var colour = pool_colour(in.look.x);
+    var second = pool_colour(in.look.y);
+    if from_picture {
+        colour = textureSampleLevel(tex_a, samp, clamp(in.at, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
+        second = mix(colour, vec3f(1.0), 0.6);
+    }
+    if shape == 6u {
+        // An image: its own colours, tinted towards the copy's colour.
+        let texel = textureSampleLevel(tex_b, samp, vec2f(in.local.x, -in.local.y) * 0.5 + 0.5, 0.0);
+        let a = texel.a * in.look.z;
+        return vec4f(mix(texel.rgb, texel.rgb * colour, u.uv_scale.y) * a, a);
+    }
+    let d = shape_distance(shape, in.local);
     let aa = max(fwidth(d), 1e-4);
     let inside = 1.0 - smoothstep(-aa, aa, d);
     let line = 0.07;
     let edge = inside * smoothstep(-aa, aa, d + 2.0 * line);
     let style = (u.kind >> 16u) & 0xffu;
-    var colour = pool_colour(in.look.x);
     var cover = inside;
     if style == 1u {
         cover = edge;
     } else if style == 2u {
-        colour = mix(colour, pool_colour(in.look.y), edge);
+        colour = mix(colour, second, edge);
     }
     let a = cover * in.look.z;
     return vec4f(colour * a, a);

@@ -354,8 +354,9 @@ pub struct Engine {
     shadertoy_audio_view: wgpu::TextureView,
     /// HDR targets by size, for drawing ISF generators meant for LDR targets.
     hdr_stand_ins: HashMap<(u32, u32), Target>,
-    /// The active colour pool, for the Shapes generator.
-    pool_strip: shapes::PoolStrip,
+    /// The composition's colour pools as textures, and the active one, for the Shapes generator.
+    pool_strips: Vec<shapes::PoolStrip>,
+    active_pool: usize,
     /// Pictures Layer Router clips read, by input: each is written when its input has been
     /// drawn, so a router drawn before its input shows the previous frame. Only inputs a
     /// playing router uses are kept.
@@ -491,7 +492,6 @@ impl Engine {
         }
         pipelines.insert((Pipeline::Blend, SHARE), make("fs_blend", SHARE));
         pipelines.extend(shapes::pipelines(&device, &pipeline_layout));
-        let pool_strip = shapes::PoolStrip::new(&device);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("openvj sampler"),
@@ -575,7 +575,8 @@ impl Engine {
             shadertoy_audio,
             shadertoy_audio_view,
             hdr_stand_ins: HashMap::new(),
-            pool_strip,
+            pool_strips: Vec::new(),
+            active_pool: 0,
             routes: HashMap::new(),
             mapper,
             shared: None,
@@ -975,8 +976,13 @@ impl Engine {
         let ids = comp.live_clip_ids().into_iter().chain(preview);
         let wanted: HashSet<RouterInput> = ids
             .filter_map(|id| comp.layers.iter().find_map(|l| l.clip_by_id(id)))
-            .filter_map(|c| match c.source {
-                ClipSource::Router { input } => Some(input),
+            .filter_map(|c| match &c.source {
+                ClipSource::Router { input } => Some(*input),
+                // A Shapes clip that takes its colours from a layer's picture.
+                ClipSource::Isf { generator } => generator.links.values().find_map(|l| match l {
+                    openvj_core::Link::Router { input } => Some(*input),
+                    _ => None,
+                }),
                 _ => None,
             })
             .collect();
@@ -1369,7 +1375,7 @@ impl Engine {
     pub fn render(&mut self, comp: &Composition, now: f64, inputs: &ModInputs, preview: Option<ClipId>) {
         // An auditioned library item takes the Preview from the selected clip.
         let preview = if self.audition.is_some() { None } else { preview };
-        self.show_pool(comp.colours.active());
+        self.show_pools(&comp.colours);
         let thumbs_before = self.thumbs.len();
         for clip in comp.all_clips() {
             if clip.source.is_generator() || clip.source.is_live() {
@@ -2625,6 +2631,83 @@ mod tests {
         // The largest count draws, on a sphere too (two instances a copy).
         let comp = shapes_comp(160, 90, &[("count", 23), ("layout", 5)], &[]);
         assert!(lit(&mut e, &comp, 0.3) > 500);
+    }
+
+    #[test]
+    fn shapes_take_images_picture_colours_and_a_chosen_pool() {
+        use openvj_core::Link;
+        use openvj_core::shapes::{LINK_IMAGE, LINK_PICTURE, LINK_POOL};
+        let Some(mut e) = engine(320, 180) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("openvj-shapes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A logo: a green disc on nothing. A picture: red on the left, blue on the right.
+        let logo = dir.join("logo.png");
+        image::RgbaImage::from_fn(32, 32, |x, y| {
+            let inside = (x as f32 - 15.5).hypot(y as f32 - 15.5) < 12.0;
+            image::Rgba(if inside { [0, 255, 0, 255] } else { [0, 0, 0, 0] })
+        })
+        .save(&logo)
+        .unwrap();
+        let picture = dir.join("picture.png");
+        image::RgbaImage::from_fn(16, 8, |x, _| image::Rgba(if x < 8 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }))
+            .save(&picture)
+            .unwrap();
+        fn generator(comp: &mut Composition) -> &mut Effect {
+            let ClipSource::Isf { generator } = &mut comp.clip_mut(0, 0).unwrap().source else { panic!() };
+            generator
+        }
+        let draw = |e: &mut Engine, comp: &Composition| {
+            e.render(comp, 0.0, &inputs(0.0), None);
+            e.read_target(e.output())
+        };
+        let count = |px: &[u8], f: fn(&[u8]) -> bool| px.chunks(4).filter(|p| f(p)).count();
+        // OPENVJ_SHAPES_DUMP=dir saves the pictures as .ppm, to look at.
+        let dump = |name: &str, px: &[u8]| {
+            if let Some(out) = std::env::var_os("OPENVJ_SHAPES_DUMP") {
+                let mut file = b"P6 320 180 255\n".to_vec();
+                file.extend(px.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));
+                std::fs::write(std::path::Path::new(&out).join(name), file).unwrap();
+            }
+        };
+
+        // The Image shape with no file draws nothing; with the logo, untinted, green discs.
+        let mut comp = shapes_comp(320, 180, &[("shape", 6), ("count", 6)], &[("scale_depth", 0.0), ("tint", 0.0)]);
+        assert_eq!(count(&draw(&mut e, &comp), |p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30), 0);
+        generator(&mut comp).links.insert(LINK_IMAGE.into(), Link::File { path: logo.clone() });
+        let px = draw(&mut e, &comp);
+        dump("image.ppm", &px);
+        let green = count(&px, |p| p[1] > 200 && p[0] < 40 && p[2] < 40);
+        assert!(green > 3000, "logo copies: {green} green pixels");
+        assert!(count(&px, |p| p[0] > 60 || p[2] > 60) < 160, "untinted, between the discs it stays black");
+
+        // Colours from a picture: copies on the left are red, on the right blue.
+        let mut comp = shapes_comp(320, 180, &[("count", 12)], &[("scale_depth", 0.0)]);
+        generator(&mut comp).links.insert(LINK_PICTURE.into(), Link::File { path: picture.clone() });
+        let px = draw(&mut e, &comp);
+        dump("picture.ppm", &px);
+        let (left, right) = (mean_cols(&px, 320, 16, 128), mean_cols(&px, 320, 192, 304));
+        assert!(left[0] > 60.0 && left[2] < 5.0, "left is red: {left:?}");
+        assert!(right[2] > 60.0 && right[0] < 5.0, "right is blue: {right:?}");
+
+        // A chosen pool is used whatever pool is active.
+        let mut comp = shapes_comp(320, 180, &[], &[("scale_depth", 0.0)]);
+        generator(&mut comp).links.insert(LINK_POOL.into(), Link::Pool { name: "Mono".into() });
+        comp.colours.set_active(4);
+        let px = draw(&mut e, &comp);
+        assert!(
+            px.chunks(4).all(|p| p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2),
+            "Mono stays grey under Fire"
+        );
+
+        // Colours from another layer keep a route for it.
+        let mut comp = shapes_comp(320, 180, &[], &[]);
+        generator(&mut comp).links.insert(LINK_PICTURE.into(), Link::Router { input: RouterInput::Composition });
+        draw(&mut e, &comp);
+        assert_eq!(e.routes.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A 32×32 composition with a half-white, half-black image on one layer.

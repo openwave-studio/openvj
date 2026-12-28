@@ -23,9 +23,10 @@
 
 ## 5. Second PR
 
-These need a setting that holds a file or a layer, which effects and ISF generators don't have yet (their settings are numbers).
+- [x] 5.1 A setting that holds a file, a router input or a pool (`Effect::links`, see design.md)
+- [x] 5.2 Image shape (PNG), with a tint towards the copy's colour
+- [x] 5.3 Colours from a chosen pool, from an image and from a router input
+- [x] 5.4 Pickers on the Clip tab
+- [x] 5.5 Archive the change
 
-- [ ] 5.1 Image shape (PNG)
-- [ ] 5.2 Colours from a chosen pool, from an image and from a router input
-- [ ] 5.3 Cost check against Plasma on the maintainer's Mac (4,096 copies at 1080p60)
-- [ ] 5.4 THIRD_PARTY_NOTICES.md if HYPE maths is ported, archive the change
+Not done here: a cost check against Plasma on the maintainer's Mac (4,096 copies at 1080p60). No HYPE code was ported, so THIRD_PARTY_NOTICES.md is unchanged.

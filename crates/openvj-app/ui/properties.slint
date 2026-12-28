@@ -10,6 +10,7 @@ import { Drag } from "drag.slint";
 import { Timeline, ClipTimeline } from "timeline.slint";
 import { FxMenu, FxMenuButton } from "fx_menu.slint";
 import { PoolSection } from "pools.slint";
+import { LinkRows } from "links.slint";
 
 /// One effect in a chain: header with bypass, menu, reorder and remove, then its parameters.
 /// Clicking the header selects the card for Cmd+C / Cmd+V / Cmd+D.
@@ -802,6 +803,7 @@ export component PropertiesPanel inherits Rectangle {
                     }
                     // Resolume's clip timeline: In/Out points, scrubbing and Cue Points.
                     if Timeline.shown: ClipTimeline { }
+                    LinkRows { }
                     for p in root.clip-params: ModParam {
                         data: p;
                         midi-prefix: "p:" + Scope.clip + ":0:";

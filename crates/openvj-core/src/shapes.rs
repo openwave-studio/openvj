@@ -15,6 +15,18 @@ use crate::{MOD_RATES, ModInputs};
 /// Id of the Shapes generator's [`EffectType`](crate::EffectType).
 pub const SHAPES_ID: &str = "shapes";
 
+/// The Shape option that draws [`LINK_IMAGE`]'s picture.
+pub const SHAPE_IMAGE: u32 = 6;
+
+/// Names of the Shapes settings kept in [`Effect::links`](crate::Effect::links).
+/// The picture drawn as the shape (a [`Link::File`](crate::Link::File), PNG with transparency for logos).
+pub const LINK_IMAGE: &str = "image";
+/// Where copies take their colour from at their place: an image file or a router input.
+/// Without it they pick from a colour pool.
+pub const LINK_PICTURE: &str = "picture";
+/// The pool the copies pick from ([`Link::Pool`](crate::Link::Pool)). Without it, the active pool.
+pub const LINK_POOL: &str = "pool";
+
 /// Most copies Shapes draws.
 pub const MAX_SHAPES: u32 = 4096;
 
@@ -24,13 +36,13 @@ pub const COUNTS: [u32; 24] =
 
 /// The settings, as an ISF header. The shader body is never compiled.
 pub(crate) const SHAPES_ISF: &str = r#"/*{
-  "DESCRIPTION": "Many copies of a shape in a layout, animated out of step and coloured from the active colour pool",
+  "DESCRIPTION": "Many copies of a shape or an image in a layout, animated out of step, coloured from a colour pool or a picture",
   "CREDIT": "openVJ, after HYPE Processing",
   "CATEGORIES": ["Generator", "Shapes"],
   "OPENVJ": {"ID": "shapes", "NAME": "Shapes"},
   "INPUTS": [
-    {"NAME": "shape", "LABEL": "Shape", "TYPE": "long", "VALUES": [0, 1, 2, 3, 4, 5],
-     "LABELS": ["Rectangle", "Ellipse", "Triangle", "Hexagon", "Ring", "Cross"], "DEFAULT": 0},
+    {"NAME": "shape", "LABEL": "Shape", "TYPE": "long", "VALUES": [0, 1, 2, 3, 4, 5, 6],
+     "LABELS": ["Rectangle", "Ellipse", "Triangle", "Hexagon", "Ring", "Cross", "Image"], "DEFAULT": 0},
     {"NAME": "layout", "LABEL": "Layout", "TYPE": "long", "VALUES": [0, 1, 2, 3, 4, 5],
      "LABELS": ["Grid", "Hex", "Circle", "Polar", "Spiral", "Sphere"], "DEFAULT": 0},
     {"NAME": "count", "LABEL": "Count", "TYPE": "long",
@@ -51,7 +63,8 @@ pub(crate) const SHAPES_ISF: &str = r#"/*{
     {"NAME": "scale_depth", "LABEL": "Scale depth", "TYPE": "float", "MIN": -1.0, "MAX": 1.0, "DEFAULT": 0.6},
     {"NAME": "spin_depth", "LABEL": "Spin depth", "TYPE": "float", "MIN": -1.0, "MAX": 1.0, "DEFAULT": 0.0},
     {"NAME": "fade_depth", "LABEL": "Fade depth", "TYPE": "float", "MIN": 0.0, "MAX": 1.0, "DEFAULT": 0.0},
-    {"NAME": "push_depth", "LABEL": "Push depth", "TYPE": "float", "MIN": -1.0, "MAX": 1.0, "DEFAULT": 0.0}
+    {"NAME": "push_depth", "LABEL": "Push depth", "TYPE": "float", "MIN": -1.0, "MAX": 1.0, "DEFAULT": 0.0},
+    {"NAME": "tint", "LABEL": "Image tint", "TYPE": "float", "MIN": 0.0, "MAX": 1.0, "DEFAULT": 1.0}
   ]
 }*/
 void main() { gl_FragColor = vec4(0.0); }
@@ -93,6 +106,8 @@ pub struct ShapesFrame {
     pub spin_depth: f32,
     pub fade_depth: f32,
     pub push_depth: f32,
+    /// How far an image shape takes on its copy's colour (0 keeps the image's own colours).
+    pub tint: f32,
     /// Where the wave is in its cycle, 0..1, and which cycle it is (for Random).
     pub phase: f32,
     pub cycle: u32,
@@ -128,6 +143,7 @@ impl ShapesFrame {
             spin_depth: real(13),
             fade_depth: real(14),
             push_depth: real(15),
+            tint: real(16),
             phase: x.rem_euclid(1.0) as f32,
             cycle: x.floor().rem_euclid(65_536.0) as u32,
         }
@@ -215,7 +231,7 @@ mod tests {
     #[test]
     fn the_settings_parse_and_counts_match() {
         let def = EffectDef::parse(SHAPES_ISF, SHAPES_ID).unwrap();
-        assert_eq!(def.inputs.len(), 16);
+        assert_eq!(def.inputs.len(), 17);
         let crate::isf::InputType::Long { values, .. } = &def.inputs[2].ty else { panic!() };
         assert_eq!(values.iter().map(|v| *v as u32).collect::<Vec<_>>(), COUNTS);
         assert_eq!(*COUNTS.last().unwrap(), MAX_SHAPES);

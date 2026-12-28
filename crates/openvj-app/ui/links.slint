@@ -1,0 +1,41 @@
+// Settings of the selected clip's generator that aren't numbers: an image file, another
+// layer's picture or a colour pool (the Shapes generator's Image, Colours from and Pool).
+// See src/app/links.rs.
+
+import { Theme } from "theme.slint";
+import { BlendPicker } from "controls.slint";
+
+export struct LinkRow {
+    // The setting's name in the generator's links.
+    key: string,
+    label: string,
+    choices: [string],
+    current: int,
+}
+
+export global ClipLinks {
+    in property <[LinkRow]> rows;
+    // The setting and the index of the choice picked.
+    callback picked(string, int);
+}
+
+export component LinkRows inherits VerticalLayout {
+    spacing: 2px;
+    for row in ClipLinks.rows: HorizontalLayout {
+        spacing: 6px;
+        height: 22px;
+        Text {
+            width: Theme.label-w;
+            text: row.label;
+            color: Theme.text-dim;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        BlendPicker {
+            height: 22px;
+            modes: row.choices;
+            current: row.current;
+            picked(i) => { ClipLinks.picked(row.key, i); }
+        }
+    }
+}

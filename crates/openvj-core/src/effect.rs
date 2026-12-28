@@ -238,14 +238,34 @@ pub struct Effect {
     pub params: BTreeMap<String, Param>,
     /// Dry/wet mix.
     pub mix: Param,
+    /// Settings that aren't numbers, by name: a file, another layer's picture or a colour
+    /// pool. Only the Shapes generator has any so far (see [`crate::shapes`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, Link>,
     /// Identifies this instance's GPU state (feedback buffers). Not saved.
     #[serde(skip)]
     pub uid: u64,
 }
 
+/// What a named setting of an [`Effect`] points at when a number can't say it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    /// An image file.
+    File { path: PathBuf },
+    /// A layer's, a group's or the composition's picture, as a Layer Router clip shows it.
+    Router { input: crate::RouterInput },
+    /// A colour pool by name.
+    Pool { name: String },
+}
+
 impl PartialEq for Effect {
     fn eq(&self, o: &Self) -> bool {
-        self.kind == o.kind && self.enabled == o.enabled && self.params == o.params && self.mix == o.mix
+        self.kind == o.kind
+            && self.enabled == o.enabled
+            && self.params == o.params
+            && self.mix == o.mix
+            && self.links == o.links
     }
 }
 
@@ -257,6 +277,7 @@ impl Effect {
             enabled: true,
             params: BTreeMap::new(),
             mix: Param::new(1.0),
+            links: BTreeMap::new(),
             uid: next_uid(),
         };
         if let Some(t) = fx.ty() {
@@ -281,6 +302,7 @@ impl Effect {
         self.enabled = from.enabled;
         self.mix = from.mix;
         self.params.extend(from.params.iter().map(|(k, p)| (k.clone(), *p)));
+        self.links = from.links.clone();
         true
     }
 
@@ -424,6 +446,8 @@ struct EffectRepr {
     params: Option<ParamsRepr>,
     #[serde(default = "full")]
     mix: Param,
+    #[serde(default)]
+    links: BTreeMap<String, Link>,
 }
 
 fn yes() -> bool {
@@ -440,6 +464,7 @@ impl<'de> Deserialize<'de> for Effect {
         let mut fx = Effect::new(&r.kind);
         fx.enabled = r.enabled;
         fx.mix = r.mix;
+        fx.links = r.links;
         match r.params {
             Some(ParamsRepr::Map(map)) => fx.params.extend(map),
             Some(ParamsRepr::List(list)) => {
@@ -460,6 +485,25 @@ mod tests {
     use super::*;
     use crate::isf::InputType;
     use crate::{ModSource, Modulation};
+
+    #[test]
+    fn links_save_load_and_copy() {
+        let mut fx = Effect::new(crate::shapes::SHAPES_ID);
+        assert!(!serde_json::to_string(&fx).unwrap().contains("links"), "nothing saved when there are none");
+        fx.links.insert("image".into(), Link::File { path: "/logos/a.png".into() });
+        fx.links.insert("picture".into(), Link::Router { input: crate::RouterInput::Layer(1) });
+        fx.links.insert("pool".into(), Link::Pool { name: "Fire".into() });
+        let json = serde_json::to_string(&fx).unwrap();
+        assert!(json.contains(r#""image":{"file":{"path":"/logos/a.png"}}"#), "{json}");
+        let back: Effect = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, fx);
+        let mut other = Effect::new(crate::shapes::SHAPES_ID);
+        assert_ne!(other, fx);
+        assert!(other.apply_settings(&fx));
+        assert_eq!(other.links, fx.links);
+        other.reset();
+        assert!(other.links.is_empty());
+    }
 
     #[test]
     fn builtins_parse_with_unique_ids() {

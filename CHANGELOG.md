@@ -13,7 +13,7 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ### Generators
 
-- **Shapes**: up to 4,096 copies of a shape in a Grid, Hex, Circle, Polar, Spiral or Sphere layout, coloured from the active colour pool, with a tempo wave that travels through the copies and moves their scale, spin, opacity and distance from the centre.
+- **Shapes**: up to 4,096 copies of a shape in a Grid, Hex, Circle, Polar, Spiral or Sphere layout, coloured from the active colour pool, with a tempo wave that travels through the copies and moves their scale, spin, opacity and distance from the centre. A PNG logo can be the shape, and colours can come from a chosen pool, an image or another layer's picture.
 
 ### Colour pools
 
