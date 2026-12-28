@@ -202,6 +202,10 @@ pub enum MidiTarget {
     DeckStep {
         forward: bool,
     },
+    /// Makes the next (or previous) colour pool active.
+    PoolStep {
+        forward: bool,
+    },
     DeckSelect {
         deck: usize,
     },
@@ -360,6 +364,8 @@ impl MidiTarget {
             MidiTarget::Master => "master".into(),
             MidiTarget::Crossfader => "crossfader".into(),
             MidiTarget::TempoTap => "tap".into(),
+            MidiTarget::PoolStep { forward: true } => "pool:next".into(),
+            MidiTarget::PoolStep { forward: false } => "pool:prev".into(),
             MidiTarget::LayerOpacity { layer: LayerRef::Index(l) } => format!("opacity:{l}"),
             MidiTarget::LayerBypass { layer: LayerRef::Index(l) } => format!("bypass:{l}"),
             MidiTarget::LayerSolo { layer: LayerRef::Index(l) } => format!("solo:{l}"),
@@ -394,6 +400,8 @@ impl MidiTarget {
             ("master", 1) => MidiTarget::Master,
             ("crossfader", 1) => MidiTarget::Crossfader,
             ("tap", 1) => MidiTarget::TempoTap,
+            ("pool", 2) if parts[1] == "next" => MidiTarget::PoolStep { forward: true },
+            ("pool", 2) if parts[1] == "prev" => MidiTarget::PoolStep { forward: false },
             ("opacity", 2) => MidiTarget::LayerOpacity { layer: layer()? },
             ("bypass", 2) => MidiTarget::LayerBypass { layer: layer()? },
             ("solo", 2) => MidiTarget::LayerSolo { layer: layer()? },
@@ -812,6 +820,7 @@ pub fn apply_midi(comp: &mut Composition, action: MidiAction, now: f64, selected
             comp.layers[l].blend = BlendMode::ALL[((v.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)];
         }
         MidiTarget::ColumnStep { forward } => return StepColumn { forward },
+        MidiTarget::PoolStep { forward } => comp.colours.step(if forward { 1 } else { -1 }),
         MidiTarget::DeckStep { forward } => {
             let n = comp.decks.len().max(1);
             let c = comp.current_deck;
@@ -1210,6 +1219,22 @@ mod tests {
         assert_eq!(c.layers[0].blend, *BlendMode::ALL.last().unwrap());
         apply_midi(&mut c, MidiAction { target, input: MidiInput::Set(0.0) }, 0.0, 0);
         assert_eq!(c.layers[0].blend, BlendMode::ALL[0]);
+    }
+
+    #[test]
+    fn pool_steps_wrap_and_map_from_the_buttons() {
+        let mut c = comp();
+        let n = c.colours.pools.len();
+        let step = |forward| MidiAction { target: MidiTarget::PoolStep { forward }, input: MidiInput::Trigger };
+        assert_eq!(apply_midi(&mut c, step(false), 0.0, 0), MidiEffect::Changed);
+        assert_eq!(c.colours.active, n - 1);
+        apply_midi(&mut c, step(true), 0.0, 0);
+        assert_eq!(c.colours.active, 0);
+        for (id, forward) in [("pool:next", true), ("pool:prev", false)] {
+            let target = MidiTarget::PoolStep { forward };
+            assert_eq!(target.ui_id().as_deref(), Some(id));
+            assert_eq!(MidiTarget::from_ui_id(id), Some(target));
+        }
     }
 
     #[test]

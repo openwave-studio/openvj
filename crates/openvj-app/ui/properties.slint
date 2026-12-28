@@ -9,6 +9,7 @@ import { Shadertoy } from "shadertoy.slint";
 import { Drag } from "drag.slint";
 import { Timeline, ClipTimeline } from "timeline.slint";
 import { FxMenu, FxMenuButton } from "fx_menu.slint";
+import { PoolSection } from "pools.slint";
 
 /// One effect in a chain: header with bypass, menu, reorder and remove, then its parameters.
 /// Clicking the header selects the card for Cmd+C / Cmd+V / Cmd+D.
@@ -501,6 +502,12 @@ export component PropertiesPanel inherits Rectangle {
                             text: "Import Resolume preset…";
                             clicked => { root.midi-import(); }
                         }
+                    }
+                    // A second row: three buttons don't fit the column.
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 22px;
+                        alignment: start;
                         FlatButton {
                             text: "Load Twister mapping";
                             clicked => { root.midi-twister(); }
@@ -536,6 +543,13 @@ export component PropertiesPanel inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
+                }
+            }
+            VerticalLayout {
+                width: 230px;
+                alignment: start;
+                PoolSection {
+                    done-editing => { root.done-editing(); }
                 }
             }
             EffectChain {

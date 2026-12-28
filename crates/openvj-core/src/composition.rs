@@ -1169,6 +1169,9 @@ pub struct Composition {
     /// Master volume of all clip sound in dB (Resolume's composition Audio Track).
     #[serde(default, skip_serializing_if = "is_default")]
     pub volume_db: f32,
+    /// Colour pools that sources pick their colours from, and the active one.
+    #[serde(default)]
+    pub colours: crate::ColourPools,
     next_id: u64,
     /// Clock reading from the last [`Composition::tick`]: (seconds, beat).
     #[serde(skip)]
@@ -1210,6 +1213,7 @@ impl Composition {
             crossfader: Crossfader::default(),
             reactivity: 1.0,
             volume_db: 0.0,
+            colours: crate::ColourPools::default(),
             next_id: 1,
             clock: (0.0, 0.0),
         };

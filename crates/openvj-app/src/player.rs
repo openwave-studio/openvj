@@ -293,6 +293,9 @@ impl PlayerState {
         self.comp.master = main.master;
         self.comp.master_mod = main.master_mod;
         self.comp.reactivity = main.reactivity;
+        if self.comp.colours != main.colours {
+            self.comp.colours = main.colours.clone();
+        }
         self.comp.width = main.width;
         self.comp.height = main.height;
         self.comp.bpm = main.bpm;

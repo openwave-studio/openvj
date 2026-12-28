@@ -10,6 +10,7 @@
 //!
 //! * `master`, `crossfader/phase`, `disconnectall`
 //! * `tempocontroller/tempo` (0–1 over 20–500 BPM), `…/tempotap`, `…/resync`
+//! * `colourpool/next`, `colourpool/previous` (openVJ's own; `colorpool` works too)
 //! * `columns/C/connect`, `decks/D/select`
 //! * `layers/L/clips/C/connect`, `layers/L/clear`, `layers/L/select`,
 //!   `layers/L/video/opacity`, `layers/L/bypassed`, `layers/L/solo`
@@ -128,6 +129,8 @@ pub fn resolume_target(address: &str, comp: &Composition) -> Option<MidiTarget> 
         ["disconnectall"] => MidiTarget::ClearAll,
         ["tempocontroller", "tempo"] => MidiTarget::Tempo,
         ["tempocontroller", "tempotap"] => MidiTarget::TempoTap,
+        ["colourpool" | "colorpool", "next"] => MidiTarget::PoolStep { forward: true },
+        ["colourpool" | "colorpool", "previous" | "prev"] => MidiTarget::PoolStep { forward: false },
         ["tempocontroller", "resync"] => MidiTarget::TempoResync,
         ["columns", c, "connect"] => MidiTarget::ColumnLaunch { column: index(c)? },
         ["decks", d, "select"] => MidiTarget::DeckSelect { deck: index(d)? },

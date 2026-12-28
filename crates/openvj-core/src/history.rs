@@ -26,9 +26,10 @@ const MERGE_WINDOW: Duration = Duration::from_millis(800);
 /// Saved values that follow the tempo, not the VJ's edits.
 const NOT_EDITS: &[&str] = &["bpm"];
 
-/// View state saved with the composition (a folded layer or group) isn't an edit either.
+/// View state saved with the composition (a folded layer or group) isn't an edit either,
+/// nor is switching the active colour pool, which is played live like launching a clip.
 fn is_view_state(path: &str) -> bool {
-    path.ends_with("/folded")
+    path.ends_with("/folded") || path == "colours/active"
 }
 
 /// One value an edit changed, by its JSON pointer path (without the leading `/`). `None`
@@ -280,6 +281,20 @@ mod tests {
         assert!(c.layers[1].effects.is_empty());
         h.redo(&mut c);
         assert_eq!(c.layers[1].effects.len(), 1);
+    }
+
+    #[test]
+    fn pool_edits_are_steps_but_switching_pools_is_not() {
+        let (mut h, mut c) = (History::new(), comp());
+        let t = Instant::now();
+        edit(&mut h, &mut c, t, |c| c.colours.step(1));
+        assert!(!h.can_undo());
+        let before = c.colours.active().colours[0];
+        edit(&mut h, &mut c, t, |c| c.colours.active_mut().colours[0].weight = 9);
+        assert!(h.can_undo());
+        h.undo(&mut c);
+        assert_eq!(c.colours.active().colours[0], before);
+        assert_eq!(c.colours.active, 1, "the active pool stays where the VJ left it");
     }
 
     #[test]
