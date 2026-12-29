@@ -41,8 +41,10 @@ use crate::{
 #[path = "fx_menu.rs"]
 mod fx_menu;
 mod grid_menu;
+mod links;
 mod pools;
 pub use fx_menu::preset_names as fx_preset_names;
+pub use links::LinkChoice;
 
 // The output mapping window's side of the app.
 #[path = "mapping_ui.rs"]
@@ -1385,6 +1387,7 @@ impl App {
         levels.set_level(self.analyzer.levels().level);
 
         self.sync_pools(ui);
+        self.sync_links(ui);
         let comp = &self.comp;
         let xf = comp.crossfader;
         update_model(

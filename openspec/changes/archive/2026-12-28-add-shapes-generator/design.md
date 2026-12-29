@@ -17,3 +17,9 @@ Shapes is described by an ISF-style input list (the existing `EffectDef` and `Ef
 ## Borrowed from HYPE
 
 Ideas only (layout, colorist and behaviour split; per-index start step). If the fibonacci sphere spacing is ported from HSphereLayout, its BSD 3-clause notice goes in THIRD_PARTY_NOTICES.md.
+
+## Settings that aren't numbers
+
+An effect's settings are normalised numbers, which can't name a file, a layer or a pool. `Effect` gains `links`: a map from a setting's name to a `Link`, which is a file, a router input (the same inputs a Layer Router clip offers) or a colour pool by name. It is saved only when used, so no existing file changes. Shapes uses three: `image` (the picture the Image shape draws), `picture` (where colours come from; without it, a pool) and `pool` (without it, the active pool). Links can't be mapped or modulated. A pool is linked by name, so renaming the pool drops the link back to the active pool.
+
+The field is on every effect, not on Shapes alone, so ISF files with extra image inputs can use it later.
