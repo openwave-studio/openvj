@@ -6,6 +6,7 @@
 
 ## 2. Hand-over
 - [x] 2.1 `AudioDetail.zcr/buildup/drop` in core, copied in the app
+- [x] 2.3 `ModSource` Build-up and Drop (`AudioDetail.impact`), `FIRST_TEMPO`; tests
 - [x] 2.2 fosfora host fills `zcr`, `buildup`, `drop`; test
 
 ## 3. Wrap up

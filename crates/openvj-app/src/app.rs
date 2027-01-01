@@ -1451,6 +1451,7 @@ impl App {
             zcr: d.zcr,
             buildup: d.buildup,
             drop: d.drop,
+            impact: d.impact,
             chroma: d.chroma,
             note: d.note,
             key: d.key.map(|k| MusicalKey { tonic: k.tonic, minor: k.minor }),

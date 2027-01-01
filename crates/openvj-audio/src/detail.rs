@@ -86,6 +86,8 @@ const ZCR_RELEASE: f32 = 0.10;
 /// The same for build-up.
 const BUILDUP_ATTACK: f32 = 0.08;
 const BUILDUP_RELEASE: f32 = 0.25;
+/// How fast a drop's impact falls back, in seconds.
+const IMPACT_DECAY: f32 = 0.4;
 
 /// The build-up and drop detector reads absolute levels, and was tuned on music played at
 /// full digital level. openVJ doesn't know the input's gain, so loudness and sub bass are
@@ -155,6 +157,8 @@ pub struct Detail {
     pub buildup: f32,
     /// 1 on the hop a drop lands (a build-up, then loudness and sub bass back), else 0.
     pub drop: f32,
+    /// 1 when a drop lands, falling back over about a second.
+    pub impact: f32,
     /// Strength of each pitch class from C, 0..1, the strongest near 1.
     pub chroma: [f32; PITCH_CLASSES],
     /// The strongest pitch class lately, 0 = C. Holds through silence.
@@ -438,6 +442,7 @@ impl DetailAnalyzer {
         let dropped = self.structure.process(&input, self.hops as f64 * f64::from(dt));
         let d = &mut self.detail;
         d.drop = (dropped && !silent) as u8 as f32;
+        d.impact = d.drop.max(d.impact * (-dt / IMPACT_DECAY).exp());
         let target = if silent { 0.0 } else { self.structure.buildup() };
         let tau = if target > d.buildup { BUILDUP_ATTACK } else { BUILDUP_RELEASE };
         d.buildup += (target - d.buildup) * (1.0 - (-dt / tau).exp());
@@ -1101,6 +1106,13 @@ mod tests {
         assert!(buildup[45..].iter().all(|b| *b < 0.3), "and it is over after the drop: {buildup:?}");
         assert_eq!(drops.len(), 1, "{drops:?}");
         assert!((40.0..40.6).contains(&drops[0]), "{drops:?}");
+
+        // The impact starts at the drop and is gone two seconds later.
+        let mut a = DetailAnalyzer::new(RATE);
+        let d = run(&mut a, &riser_into_drop(0.5), 800);
+        let at = |secs: f32| d[(secs * 60.0) as usize].impact;
+        assert_eq!(at(39.9), 0.0);
+        assert!(at(drops[0] + 0.1) > 0.7 && at(drops[0] + 0.4) > 0.3 && at(drops[0] + 2.5) < 0.01);
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub struct AudioDetail {
     pub buildup: f32,
     /// 1 on the frame a drop lands, else 0.
     pub drop: f32,
+    /// 1 when a drop lands, falling back over about a second: the drop as something to map.
+    pub impact: f32,
     /// Strength of each pitch class from C, 0..1.
     pub chroma: [f32; 12],
     /// The strongest pitch class lately, 0 = C.
@@ -135,6 +137,8 @@ pub enum ModSource {
     Hits,
     Kick,
     Onset,
+    Buildup,
+    Drop,
     SubBass,
     Air,
     Brightness,
@@ -154,7 +158,7 @@ pub enum ModSource {
 impl ModSource {
     /// In menu order: audio levels, audio hits, audio detail (from [`ModSource::FIRST_DETAIL`]),
     /// then tempo shapes (from [`ModSource::FIRST_TEMPO`]).
-    pub const ALL: [ModSource; 27] = [
+    pub const ALL: [ModSource; 29] = [
         ModSource::Off,
         ModSource::Bass,
         ModSource::LowMid,
@@ -168,6 +172,8 @@ impl ModSource {
         ModSource::Hits,
         ModSource::Kick,
         ModSource::Onset,
+        ModSource::Buildup,
+        ModSource::Drop,
         ModSource::SubBass,
         ModSource::Air,
         ModSource::Brightness,
@@ -199,6 +205,8 @@ impl ModSource {
             ModSource::Hits => "Hits",
             ModSource::Kick => "Kick",
             ModSource::Onset => "Onset",
+            ModSource::Buildup => "Build-up",
+            ModSource::Drop => "Drop",
             ModSource::SubBass => "Sub bass",
             ModSource::Air => "Air",
             ModSource::Brightness => "Brightness",
@@ -221,7 +229,7 @@ impl ModSource {
 
     /// Index in [`ModSource::ALL`] of the first tempo shape; everything before it except Off
     /// follows the audio.
-    pub const FIRST_TEMPO: usize = 18;
+    pub const FIRST_TEMPO: usize = 20;
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap()
@@ -297,6 +305,8 @@ impl Modulation {
             ModSource::Hits => return inputs.overall.hits.clamp(0.0, 1.0),
             ModSource::Kick => return inputs.detail.kick.clamp(0.0, 1.0),
             ModSource::Onset => return inputs.detail.onset.clamp(0.0, 1.0),
+            ModSource::Buildup => return inputs.detail.buildup.clamp(0.0, 1.0),
+            ModSource::Drop => return inputs.detail.impact.clamp(0.0, 1.0),
             ModSource::SubBass => return inputs.detail.bands[0].clamp(0.0, 1.0),
             ModSource::Air => return inputs.detail.bands[FINE_BAND_COUNT - 1].clamp(0.0, 1.0),
             ModSource::Brightness => return inputs.detail.brightness.clamp(0.0, 1.0),
@@ -487,6 +497,11 @@ mod tests {
         let at = |source, i: &ModInputs| Modulation { source, ..Default::default() }.signal(i);
         assert_eq!(at(ModSource::Kick, &i), 0.9);
         assert_eq!(at(ModSource::Onset, &i), 0.8);
+        i.detail.buildup = 0.6;
+        i.detail.impact = 0.4;
+        assert_eq!(at(ModSource::Buildup, &i), 0.6);
+        assert_eq!(at(ModSource::Drop, &i), 0.4);
+        assert!(serde_json::to_string(&ModSource::Buildup).unwrap().contains("buildup"));
         assert_eq!(at(ModSource::SubBass, &i), 0.1);
         assert_eq!(at(ModSource::Air, &i), 0.7);
         assert_eq!(at(ModSource::Brightness, &i), 0.35);

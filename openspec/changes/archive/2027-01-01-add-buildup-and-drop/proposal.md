@@ -12,13 +12,16 @@ Nine of the 25 bundled Fosfora pieces read three audio values openVJ doesn't mea
 - To feed the detector, openVJ measures **loudness** the broadcast way (BS.1770 momentary and short-term, ported from fosfora) and the sub bass level before auto-gain. Both are shifted so the loudest recent passage sits at a fixed level, because openVJ doesn't know the input's gain (the same reason the kick model's input is scaled).
 - The fosfora host fills `zcr`, `buildup` and `drop` from these instead of zero.
 
-Out of scope: mapping sources or lamps for build-up and drop (see Open questions), fosfora's section-change value (it needs MFCCs, and no bundled piece reads it), showing loudness anywhere, and the other values fosfora has that no bundled piece reads (pitch, stereo, harmonic/percussive split, timbre).
+- **Mapping sources** (added after the first draft): Build-up and Drop join the AUDIO DETAIL group of the map ▾ menu. Drop, as a source, is 1 when a drop lands and falls back over about a second.
+
+Out of scope: lamps for build-up and drop, fosfora's section-change value (it needs MFCCs, and no bundled piece reads it), showing loudness anywhere, and the other values fosfora has that no bundled piece reads (pitch, stereo, harmonic/percussive split, timbre).
 
 ## Capabilities
 
 ### Modified Capabilities
 - `audio-analysis`: build-up, drop and zero-crossing rate.
 - `effects`: fosfora shaders read the three values.
+- `parameter-modulation`: Build-up and Drop sources.
 
 ## Touches
 
@@ -39,5 +42,5 @@ Out of scope: mapping sources or lamps for build-up and drop (see Open questions
 ## Open questions
 
 - **How good is the drop?** fosfora's own notes say its drop trigger finds about a quarter of hand-labelled drops and is right about a quarter of the times it fires, and that tuning can't fix it; build-up is much better (it separates the 8 seconds before a drop from ordinary music well). This change ports both as they are, so the pieces behave as in fosfora. Worth listening for on the maintainer's music.
-- **Mapping sources.** Build-up and Drop would make good entries in the map ▾ menu (and Drop a trigger for gated envelopes). Left out to keep this small; say if they should be added.
+- **Mapping sources.** Build-up and Drop were added to the map ▾ menu on the coordinator's call, not the maintainer's; easy to take out if unwanted. Drop as a trigger for gated envelopes is left to that change.
 - **One-frame drop.** fosfora hands its shaders the drop as a single-frame pulse, and the pieces are written for that, so openVJ does the same.
