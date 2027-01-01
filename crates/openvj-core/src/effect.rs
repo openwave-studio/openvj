@@ -39,6 +39,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("bloom", include_str!("../effects/bloom.fs")),
     ("vignette", include_str!("../effects/vignette.fs")),
     ("infinite_zoom", include_str!("../effects/infinite_zoom.fs")),
+    (crate::xray::XRAY_ID, include_str!("../effects/xray.fs")),
 ];
 
 /// Built-in effects that aren't listed in the Effects tab: they're fixed in a card.

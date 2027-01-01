@@ -18,6 +18,7 @@ mod prefs;
 mod shadertoy_import;
 mod synth_controls;
 mod syphon_out;
+mod xray;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
