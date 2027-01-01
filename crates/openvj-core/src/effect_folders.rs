@@ -59,8 +59,8 @@ pub fn default_dirs() -> Vec<PathBuf> {
 struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
-    /// Whether a `.vs` file sits next to it.
-    has_vs: bool,
+    /// When the `.vs` file next to it changed and its size, if there is one.
+    vs: Option<(Option<SystemTime>, u64)>,
 }
 
 /// The result of loading one file.
@@ -182,8 +182,11 @@ fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
         if meta.is_dir() {
             find_fs(&path, out, depth + 1);
         } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs")) || is_shadertoy_glsl(&path) {
-            let has_vs = path.with_extension("vs").is_file();
-            out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), has_vs }));
+            let vs = std::fs::metadata(path.with_extension("vs"))
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| (m.modified().ok(), m.len()));
+            out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), vs }));
         }
     }
 }
@@ -205,13 +208,16 @@ fn load(path: &Path, stamp: Stamp, check: Check) -> Loaded {
         Ok(s) => s,
         Err(e) => return error(stem, format!("can't read the file: {e}")),
     };
-    let def = match EffectDef::parse(&src, &stem) {
+    let mut def = match EffectDef::parse(&src, &stem) {
         Ok(d) => d,
         Err(e) => return error(stem, e),
     };
     let name = def.name.clone();
-    if stamp.has_vs {
-        return error(name, "custom vertex shaders (.vs files) aren't supported yet".into());
+    if stamp.vs.is_some() {
+        match std::fs::read_to_string(path.with_extension("vs")) {
+            Ok(vs) => def.vertex = Some(vs),
+            Err(e) => return error(name, format!("can't read its .vs file: {e}")),
+        }
     }
     if let Some(img) = def.extra_images().next() {
         return error(name, format!("image input \"{}\" isn't supported yet", img.name));
@@ -297,18 +303,20 @@ mod tests {
         let mut scanner = Scanner::new(vec![a.clone(), b.clone(), a.join("missing")], no_nope);
         let r = scanner.scan().unwrap();
         let ids: Vec<_> = r.effects.iter().map(|t| t.id()).collect();
-        assert_eq!(ids, ["Glow Lines", "zoom_fx"]);
+        assert_eq!(ids, ["Glow Lines", "vert", "zoom_fx"]);
         assert_eq!(r.effects[0].name(), "Glow Lines");
-        assert_eq!(r.effects[1].path.as_deref(), Some(a.join("sub/zoom_fx.fs").as_path()));
+        // A vertex shader file beside an effect is read with it.
+        assert_eq!(r.effects[1].def.vertex.as_deref(), Some("void main() {}"));
+        assert_eq!(r.effects[0].def.vertex, None);
+        assert_eq!(r.effects[2].path.as_deref(), Some(a.join("sub/zoom_fx.fs").as_path()));
         let gens: Vec<_> = r.generators.iter().map(|t| t.id()).collect();
         assert_eq!(gens, ["plasma"]);
         let errors: Vec<_> = r.errors.iter().map(|e| (e.name.as_str(), e.message.as_str())).collect();
-        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(errors.len(), 4, "{errors:?}");
         let find = |name: &str| errors.iter().find(|e| e.0 == name).unwrap_or_else(|| panic!("{name}: {errors:?}")).1;
         assert!(find("Broken").contains("nope"));
         assert!(find("header").contains("ISF header"));
         assert!(find("Blur").contains("built-in"));
-        assert!(find("Vert").contains(".vs"));
         assert!(find("Zoom Fx").contains("already used"));
 
         // Nothing changed: no new result.

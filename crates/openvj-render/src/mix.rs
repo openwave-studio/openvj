@@ -145,6 +145,7 @@ impl Engine {
             passes,
             spectrum: &self.spectrum_view,
             shadertoy_audio: &self.shadertoy_audio_view,
+            isf_audio: &self.isf_audio,
             routes: &self.routes,
             strips: &self.pool_strips,
             active_pool: self.active_pool,

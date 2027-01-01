@@ -43,6 +43,8 @@ pub struct EffectDef {
     pub imported: Vec<(String, String)>,
     /// The GLSL after the header.
     pub glsl: String,
+    /// The vertex shader from the `.vs` file beside the file, when there is one.
+    pub vertex: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +96,11 @@ pub enum InputType {
         default: [f32; 2],
     },
     Image,
+    /// The incoming sound as a picture one row high (ISF `audio` and `audioFFT`): the
+    /// waveform, or with `fft` the spectrum. Not a control.
+    Audio {
+        fft: bool,
+    },
 }
 
 /// One render pass. An effect without `PASSES` has one implicit pass writing the output.
@@ -126,7 +133,7 @@ impl InputDef {
     /// Number of 0..1 channels this input exposes.
     pub fn channel_count(&self) -> usize {
         match self.ty {
-            InputType::Image => 0,
+            InputType::Image | InputType::Audio { .. } => 0,
             InputType::Point2D { .. } => 2,
             InputType::Color { .. } => 4,
             _ => 1,
@@ -145,7 +152,7 @@ impl InputDef {
             InputType::Event => vec![0.0],
             InputType::Color { default } => default.to_vec(),
             InputType::Point2D { min, max, default } => (0..2).map(|i| unlerp(min[i], max[i], default[i])).collect(),
-            InputType::Image => vec![],
+            InputType::Image | InputType::Audio { .. } => vec![],
         }
     }
 
@@ -166,7 +173,7 @@ impl InputDef {
             InputType::Bool { .. } | InputType::Event => (r >= 0.5) as u8 as f32,
             InputType::Color { .. } => r.clamp(0.0, 1.0),
             InputType::Point2D { min, max, .. } => unlerp(min[component], max[component], r),
-            InputType::Image => 0.0,
+            InputType::Image | InputType::Audio { .. } => 0.0,
         }
     }
 
@@ -191,7 +198,7 @@ impl InputDef {
             InputType::Bool { .. } | InputType::Event => (v >= 0.5) as u8 as f32,
             InputType::Color { .. } => v,
             InputType::Point2D { min, max, .. } => min[component] + (max[component] - min[component]) * v,
-            InputType::Image => 0.0,
+            InputType::Image | InputType::Audio { .. } => 0.0,
         }
     }
 
@@ -290,6 +297,7 @@ impl EffectDef {
             source: ovj.and_then(|o| o.get("SOURCE")).and_then(Value::as_str).unwrap_or_default().to_owned(),
             imported: parse_imported(obj.get("IMPORTED")),
             glsl: glsl.to_owned(),
+            vertex: None,
         })
     }
 
@@ -385,6 +393,8 @@ fn parse_input(v: &Value) -> Result<InputDef, String> {
             InputType::Point2D { min, max, default: vec_n::<2>(v.get("DEFAULT")).unwrap_or([0.5, 0.5]) }
         }
         "image" => InputType::Image,
+        "audio" => InputType::Audio { fft: false },
+        "audioFFT" => InputType::Audio { fft: true },
         other => return Err(format!("{name}: input type \"{other}\" isn't supported")),
     };
     Ok(InputDef {

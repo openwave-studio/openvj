@@ -46,7 +46,7 @@ those of Faraldo et al. (2016), derived from annotated electronic music.
 
 ## Vidvox and Gnomalab ISF shaders
 
-The 196 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
+The 241 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
 [ISF-Files](https://github.com/Vidvox/ISF-Files) collection, © Vidvox and the ISF contributors.
 The 18 effects in [shaders/gnomalab](shaders/gnomalab) come from the
 [VDMX ISF Effects Suite](https://github.com/Gnomalab/VDMX-ISF-Effects-Suite), © 2026 Juan José

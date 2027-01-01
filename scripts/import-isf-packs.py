@@ -36,6 +36,10 @@ PACKS = {
         "folder": "ISF",
         "holder": "© Vidvox and the ISF contributors",
         "credit": "Vidvox",
+        # Files that load but don't draw right in openVJ, with the reason.
+        "skip": {
+            "Vertex Manipulator.fs": "expects its corner points in pixels; draws nothing with openVJ's 0 to 1 points",
+        },
     },
     "gnomalab": {
         "title": "Gnomalab VDMX ISF Effects Suite",
@@ -105,7 +109,7 @@ def main() -> int:
                 image = path.parent / str(entry.get("PATH", ""))
                 if image.is_file():
                     shutil.copy(image, out / image.name)
-            # A vertex shader beside the file makes openVJ say why it can't load it.
+            # The vertex shader beside the file, which openVJ compiles with it.
             vs = path.with_suffix(".vs")
             if vs.exists():
                 shutil.copy(vs, out / vs.name)
@@ -132,11 +136,20 @@ def main() -> int:
                 broken[name].append((p.name, msg))
 
     for name in names:
+        for file, reason in PACKS[name].get("skip", {}).items():
+            p = SHADERS / name / file
+            if p in kept[name]:
+                p.unlink(missing_ok=True)
+                del kept[name][p]
+                broken[name].append((file, reason))
+
+    for name in names:
         pack = PACKS[name]
         src, commit = sources[name]
         out = SHADERS / name
         for vs in out.glob("*.vs"):
-            vs.unlink()
+            if not vs.with_suffix(".fs").exists():
+                vs.unlink()
         shutil.copy(src / "LICENSE", out / "LICENSE")
         lines = [
             f"# {pack['title']}",

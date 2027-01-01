@@ -1556,6 +1556,130 @@ fn beat_events_follow_the_beat() {
 /// Slow (every bundled shader is compiled for the GPU): run after re-importing the pack with
 /// `cargo test -p openvj-render bundled_shaders_render -- --ignored`.
 #[test]
+fn vertex_shader_files_run() {
+    use openvj_core::{EffectLibrary, EffectType, isf::EffectDef, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut e) = engine(32, 32) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let install = |fs: &str, vs: &str| {
+        let mut def = EffectDef::parse(fs, "vertex_test").unwrap();
+        def.vertex = Some(vs.to_owned());
+        check_effect(&def).unwrap_or_else(|e| panic!("{e}"));
+        set_library(EffectLibrary::with(vec![std::sync::Arc::new(EffectType::new(def, None))], Vec::new()));
+    };
+    let (mut comp, _) = split_comp(&mut e);
+    comp.layers[0].effects = vec![Effect::new("vertex_test")];
+    let draw = |e: &mut Engine| {
+        e.render(&comp, 0.1, &inputs(0.1), None);
+        e.read_target(e.output())
+    };
+
+    // Varyings of every shape reach the fragment shader: a plain one, an array and a
+    // matrix, declared the old way and the new way, with an input read in both stages.
+    let header = r#"/*{ "INPUTS": [{"NAME": "inputImage", "TYPE": "image"},
+        {"NAME": "level", "TYPE": "float", "DEFAULT": 0.5}] }*/"#;
+    install(
+        &format!(
+            "{header}
+            #if __VERSION__ <= 120
+            varying vec2 plain;
+            varying vec2 offs[3];
+            #else
+            in vec2 plain;
+            in vec2 offs[3];
+            #endif
+            varying mat2 rot;
+            void main() {{
+                gl_FragColor = vec4(plain.x, offs[2].y, (rot * vec2(1.0, 0.0)).y, 1.0) * (level * 2.0)
+                    + IMG_THIS_PIXEL(inputImage) * 0.0;
+            }}"
+        ),
+        "#if __VERSION__ <= 120
+        varying vec2 plain;
+        varying vec2 offs[3];
+        #else
+        out vec2 plain;
+        out vec2 offs[3];
+        #endif
+        varying mat2 rot;
+        void main() {
+            isf_vertShaderInit();
+            plain = vec2(level * 2.0, 0.0);
+            offs[2] = vec2(0.0, 0.5);
+            rot = mat2(0.0, 0.25, -0.25, 0.0);
+        }",
+    );
+    let m = mean(&draw(&mut e));
+    assert!((m[0] - 255.0).abs() < 2.0 && (m[1] - 127.5).abs() < 2.0 && (m[2] - 63.75).abs() < 2.0, "{m:?}");
+
+    // Without moving anything the picture stays as it was: white on the left.
+    let pass = format!("{header}\nvoid main() {{ gl_FragColor = IMG_THIS_PIXEL(inputImage); }}");
+    install(&pass, "void main() { isf_vertShaderInit(); }");
+    let px = draw(&mut e);
+    let (l, r) = (mean_cols(&px, 32, 0, 6)[0], mean_cols(&px, 32, 26, 32)[0]);
+    assert!(l > 200.0 && r < 55.0, "{l} {r}");
+
+    // A vertex shader that moves the corners shrinks the picture: its edges go clear.
+    install(&pass, "void main() { isf_vertShaderInit(); gl_Position.xy *= 0.5; }");
+    let px = draw(&mut e);
+    let cols = [mean_cols(&px, 32, 0, 7)[0], mean_cols(&px, 32, 8, 11)[0], mean_cols(&px, 32, 21, 32)[0]];
+    assert!(cols[0] < 5.0, "outside the shrunk picture: {cols:?}");
+    assert!(cols[1] > 90.0 && cols[1] < 135.0, "its white side, half as tall: {cols:?}");
+    assert!(cols[2] < 5.0, "{cols:?}");
+
+    // An error in the .vs file is reported as the effect's error.
+    let mut def = EffectDef::parse(&pass, "vertex_test").unwrap();
+    def.vertex = Some("void main() { nope(); }".into());
+    let err = check_effect(&def).unwrap_err();
+    assert!(err.contains(".vs") && err.contains("nope"), "{err}");
+    def.vertex = Some("varying vec2 a;\nvoid main() { isf_vertShaderInit(); a = vec2(0.0); }".into());
+    def.glsl = "varying vec3 a;\nvoid main() { gl_FragColor = vec4(a, 1.0); }".into();
+    assert!(check_effect(&def).unwrap_err().contains("declared differently"));
+    set_library(EffectLibrary::builtin());
+}
+
+#[test]
+fn isf_audio_inputs_read_the_waveform_and_spectrum() {
+    use openvj_core::{EffectLibrary, EffectType, isf::EffectDef, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut e) = engine(32, 32) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let src = r#"/*{ "INPUTS": [{"NAME": "wave", "TYPE": "audio"}, {"NAME": "fftImage", "TYPE": "audioFFT", "MAX": 64}] }*/
+        void main() {
+            gl_FragColor = vec4(IMG_NORM_PIXEL(fftImage, vec2(0.75, 0.5)).r, IMG_NORM_PIXEL(wave, vec2(0.25, 0.0)).g,
+                IMG_SIZE(fftImage).x / 1024.0, 1.0);
+        }"#;
+    let def = EffectDef::parse(src, "isf_audio_test").unwrap();
+    assert_eq!(def.channels().len(), 0, "audio inputs aren't controls");
+    check_effect(&def).unwrap_or_else(|e| panic!("{e}"));
+    set_library(
+        EffectLibrary::with(Vec::new(), Vec::new())
+            .with_generators(vec![std::sync::Arc::new(EffectType::new(def, None))]),
+    );
+    let mut comp = Composition::new(32, 32, 1, 1);
+    comp.set_clip(0, 0, ClipSource::isf("isf_audio_test")).unwrap();
+    comp.trigger(0, 0, 0.0);
+    // The spectrum is loud in its upper half, the waveform low in its first half.
+    let bins: Vec<[f32; 4]> = (0..SPECTRUM_BINS)
+        .map(|i| if i < SPECTRUM_BINS / 2 { [0.0, 0.2, 0.0, 0.25] } else { [0.0, 0.8, 0.0, 0.5] })
+        .collect();
+    e.set_spectrum(Some(&bins));
+    e.render(&comp, 0.1, &inputs(0.1), None);
+    let m = mean(&e.read_target(e.output()));
+    assert!((m[0] - 204.0).abs() < 2.0 && (m[1] - 64.0).abs() < 2.0 && (m[2] - 63.75).abs() < 2.0, "{m:?}");
+    // No audio input: an empty spectrum and a flat waveform.
+    e.set_spectrum(None);
+    e.render(&comp, 0.2, &inputs(0.2), None);
+    let m = mean(&e.read_target(e.output()));
+    assert!(m[0] < 1.0 && (m[1] - 128.0).abs() < 2.0, "{m:?}");
+    set_library(EffectLibrary::builtin());
+}
+
+#[test]
 #[ignore]
 fn bundled_shaders_render() {
     use openvj_core::{effect_folders::Scanner, set_library};
