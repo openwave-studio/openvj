@@ -75,6 +75,8 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
          \x20   vec4 DATE; vec4 AUDIO;\n\
          \x20   vec4 AUDIO_HITS; vec4 AUDIO_PRESENCE; vec4 AUDIO_TIME;\n\
          \x20   vec4 AUDIO_ALL; vec4 BEAT_EVENTS;\n\
+         \x20   vec4 AUDIO_BANDS_LO; vec4 AUDIO_BANDS_HI; vec4 AUDIO_EVENTS; vec4 AUDIO_SHAPE;\n\
+         \x20   vec4 AUDIO_KEY; vec4 AUDIO_CHROMA0; vec4 AUDIO_CHROMA1; vec4 AUDIO_CHROMA2;\n\
          };\n\
          layout(set = 0, binding = 1) uniform sampler isf_sampler;\n\
          layout(set = 0, binding = 2) uniform texture2D inputImage;\n",
@@ -235,7 +237,8 @@ fn has_main(glsl: &str) -> bool {
     })
 }
 
-/// Ghost Arcade's built-in audio names, mapped onto openVJ's four bands, beat and tempo.
+/// Ghost Arcade's built-in audio names, mapped onto openVJ's four bands, brightness, beat and
+/// tempo.
 const GHOST_ARCADE_NAMES: &[(&str, &str)] = &[
     ("audioBass", "AUDIO.x"),
     ("audioMid", "((AUDIO.y + AUDIO.z) * 0.5)"),
@@ -244,7 +247,7 @@ const GHOST_ARCADE_NAMES: &[(&str, &str)] = &[
     ("audioBeatPhase", "fract(BEAT)"),
     ("audioBeat", "(1.0 - fract(BEAT))"),
     ("audioBPM", "BPM"),
-    ("audioSpectralCentroid", "dot(AUDIO, vec4(0.125, 0.375, 0.625, 0.875)) / max(dot(AUDIO, vec4(1.0)), 1e-4)"),
+    ("audioSpectralCentroid", "AUDIO_SHAPE.x"),
 ];
 
 /// The spectrum texture's name in the generated GLSL: 256 log-spaced bins, laid out like

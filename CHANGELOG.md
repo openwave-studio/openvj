@@ -6,6 +6,13 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ## [Unreleased]
 
+### Audio
+
+- A finer audio analysis beside the four bands: seven narrow bands, **Kick** (kick drums, not bass notes, using fosfora's trained kick model), **Onset**, **Brightness**, noisiness, the 12 pitch classes and the **musical key**. It runs about 90 times a second whatever the frame rate.
+- New **AUDIO DETAIL** sources in every map ▾ menu: Kick, Onset, Sub bass, Air, Brightness, Note and Key. Note and Key follow the circle of fifths, so mapped to a hue, keys that mix well give neighbouring colours.
+- The Composition tab shows Kick and Onset lamps and the detected key with its Camelot code.
+- ISF shaders can read the new values (`AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY`, `AUDIO_CHROMA0`–`2`), and Ghost Arcade's `audioSpectralCentroid` now reads the measured brightness.
+
 ### Effects
 
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.

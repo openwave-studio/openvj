@@ -758,8 +758,24 @@ pub fn preset_item(dir: &Path, path: &Path, preset: &Preset, effects: &EffectLib
 }
 
 /// openVJ's own audio and tempo uniforms.
-const AUDIO_UNIFORMS: &[&str] =
-    &["AUDIO", "AUDIO_HITS", "AUDIO_PRESENCE", "AUDIO_TIME", "AUDIO_ALL", "BEAT_EVENTS", "BEAT", "BPM"];
+const AUDIO_UNIFORMS: &[&str] = &[
+    "AUDIO",
+    "AUDIO_HITS",
+    "AUDIO_PRESENCE",
+    "AUDIO_TIME",
+    "AUDIO_ALL",
+    "AUDIO_BANDS_LO",
+    "AUDIO_BANDS_HI",
+    "AUDIO_EVENTS",
+    "AUDIO_SHAPE",
+    "AUDIO_KEY",
+    "AUDIO_CHROMA0",
+    "AUDIO_CHROMA1",
+    "AUDIO_CHROMA2",
+    "BEAT_EVENTS",
+    "BEAT",
+    "BPM",
+];
 
 /// Ghost Arcade, Synesthesia and ISF-host names that openvj-render maps onto openVJ's audio
 /// (unless the file declares an input of the same name, which is then a plain parameter).
@@ -1037,6 +1053,7 @@ mod tests {
         assert!(reactive("void main() { float b = BPM; }", ""));
         assert!(reactive("void main() { float b = audioBass; }", ""));
         assert!(reactive("void main() { float b = syn_BassLevel; }", ""));
+        assert!(reactive("void main() { float k = AUDIO_EVENTS.x; }", ""));
         assert!(!reactive("void main() { float b = TIME; }", ""));
         assert!(!reactive("void main() { float AUDIOX = 1.0; }", ""));
         // A declared input with a shim name is a plain parameter.

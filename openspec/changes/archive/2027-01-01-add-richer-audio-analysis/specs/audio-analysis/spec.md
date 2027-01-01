@@ -8,7 +8,7 @@ Next to the four bands, openVJ SHALL analyse the input into seven narrow, auto-g
 - **THEN** Sub bass reads near full and the other six narrow bands stay low
 
 ### Requirement: Kick
-openVJ SHALL derive Kick, a 0–1 value that jumps on a kick drum and falls back within a fraction of a second, and stays low on sustained or newly played bass notes.
+openVJ SHALL derive Kick, a 0–1 value that reads 0.5 or more on a kick drum and falls back within a fraction of a second, and stays below 0.5 on sustained bass notes and on a bassline moving from note to note. It uses fosfora's trained kick model.
 
 #### Scenario: Four on the floor over a bassline
 - **WHEN** a track plays a kick on every beat over a bassline that changes notes between the kicks
@@ -59,7 +59,7 @@ The Composition tab's audio section SHALL show the detected key with its Camelot
 - **THEN** the Composition tab shows its name and Camelot code
 
 ### Requirement: Frame-rate independence
-Kick, Onset and the other detail values SHALL be analysed at a fixed rate of their own (about 94 times a second), so they read the same at any frame rate and a slow frame misses no kick.
+Kick, Onset and the other detail values SHALL be analysed at a fixed rate of their own (about 90 times a second), so they read the same at any frame rate and a slow frame misses no kick.
 
 #### Scenario: Slow frame
 - **WHEN** a kick lands during a frame that takes 50 ms
