@@ -1,4 +1,5 @@
-//! Audio detail: narrow bands, kick, onset, spectral shape, pitch classes and key.
+//! Audio detail: narrow bands, kick, onset, spectral shape, build-up and drop, pitch classes
+//! and key.
 //!
 //! [`DetailAnalyzer`] consumes samples as they arrive and analyses them once per *hop*
 //! (every 512 samples: about 94 times a second at 48 kHz, whatever the frame rate), so a
@@ -7,8 +8,10 @@
 //!
 //! The band edges, the brightness scale, the level-independent flux, the key detector and
 //! the kick model ([`crate::kick`]) come from [fosfora](https://github.com/kevinraymond/fosfora)
-//! (MIT or Apache-2.0, © Kevin Raymond), whose shaders read these values. The pitch-class
-//! and onset code is openVJ's own and simpler than fosfora's.
+//! (MIT or Apache-2.0, © Kevin Raymond), whose shaders read these values, and so do the
+//! zero-crossing rate, the loudness meter ([`crate::loudness`]) and the build-up and drop
+//! detector ([`crate::structure`]). The pitch-class and onset code is openVJ's own and
+//! simpler than fosfora's.
 
 use std::sync::Arc;
 
@@ -16,6 +19,8 @@ use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
 use crate::kick::KickDetector;
+use crate::loudness::{LoudnessMeter, SILENCE_LUFS};
+use crate::structure::{StructureInput, StructureTracker};
 use crate::{FLOOR_DB, PEAK_DECAY_DB, RANGE_DB, SPREAD_DB};
 
 pub const FINE_BAND_COUNT: usize = 7;
@@ -73,6 +78,36 @@ const KICK_REFERENCE_DB: f32 = -14.0;
 /// How fast that loudest partial is forgotten, in dB per second.
 const KICK_PEAK_DECAY_DB: f32 = 0.25;
 
+/// The zero-crossing rate is counted over this many of the newest samples (fosfora's).
+const ZCR_SAMPLES: usize = 2048;
+/// How fast the zero-crossing rate rises and falls, in seconds (fosfora's).
+const ZCR_ATTACK: f32 = 0.02;
+const ZCR_RELEASE: f32 = 0.10;
+/// The same for build-up.
+const BUILDUP_ATTACK: f32 = 0.08;
+const BUILDUP_RELEASE: f32 = 0.25;
+
+/// The build-up and drop detector reads absolute levels, and was tuned on music played at
+/// full digital level. openVJ doesn't know the input's gain, so loudness and sub bass are
+/// shifted until the loudest passage of the last [`LOUD_WINDOW`] seconds (by short-term
+/// loudness) sits at this level, which is about where the loud parts of a mastered track do.
+const LOUD_REFERENCE_LUFS: f32 = -10.0;
+/// Long enough to hold the level through a breakdown, so a drop isn't turned down as it lands.
+const LOUD_WINDOW: usize = 60;
+/// Nothing quieter than this is brought up to the reference: it is noise, not music.
+const LOUD_FLOOR_LUFS: f32 = -50.0;
+/// Loudness maps onto 0..1 from here to 0 LUFS, and the sub bass from here to 0 dB (fosfora's).
+const LOUD_RANGE: f32 = 60.0;
+/// Momentary loudness this far above short-term reads as a full loudness rise (fosfora's).
+const TREND_RANGE_LU: f32 = 8.0;
+/// fosfora's sub bass level was calibrated with magnitudes reading 6 dB lower than they do now.
+const SUBBASS_COMPENSATION_DB: f32 = -6.02;
+/// Below this shifted loudness there is no music to find onsets in (fosfora's gate).
+const STRUCTURE_GATE_LUFS: f32 = -55.0;
+/// Onset strength is judged against the strongest of this many seconds, and held this long.
+const ONSET_STRENGTH_WINDOW: f32 = 4.0;
+const ONSET_STRENGTH_HOLD: f32 = 0.2;
+
 /// Pitch classes are read from spectral peaks in this range.
 const CHROMA_LO_HZ: f32 = 65.0;
 const CHROMA_HI_HZ: f32 = 4000.0;
@@ -113,6 +148,13 @@ pub struct Detail {
     pub rolloff: f32,
     /// Spread around the centroid, 0..1 (1 is four octaves).
     pub bandwidth: f32,
+    /// Zero-crossing rate: the frequency of the tone that would cross zero as often, on the
+    /// brightness scale. Low for bass and pure tones, high for hiss. Holds through silence.
+    pub zcr: f32,
+    /// 0..1, rising over the seconds of a riser: louder, brighter, busier, the sub bass gone.
+    pub buildup: f32,
+    /// 1 on the hop a drop lands (a build-up, then loudness and sub bass back), else 0.
+    pub drop: f32,
     /// Strength of each pitch class from C, 0..1, the strongest near 1.
     pub chroma: [f32; PITCH_CLASSES],
     /// The strongest pitch class lately, 0 = C. Holds through silence.
@@ -152,12 +194,26 @@ pub struct DetailAnalyzer {
     onset_average: f32,
     kick: KickDetector,
     peak_db: f32,
+    /// This hop's unsmoothed centroid and onset rise, for the structure tracker.
+    centroid_now: f32,
+    onset_now: f32,
+    /// The onset rises of the last few seconds, and the held strength.
+    onset_recent: std::collections::VecDeque<f32>,
+    onset_strength: f32,
+    loudness: LoudnessMeter,
+    /// The loudest short-term loudness of each of the last seconds, newest last; the last
+    /// entry is still being filled.
+    loud_seconds: std::collections::VecDeque<f32>,
+    loud_second_hops: usize,
+    sub_bass_bins: (usize, usize),
+    structure: StructureTracker,
+    hops: u64,
     chroma_bins: (usize, usize),
     note_energy: [f32; PITCH_CLASSES],
     key: KeyDetector,
     detail: Detail,
-    /// The highest kick, onset and flux since [`Self::frame`] was last called.
-    held: [f32; 3],
+    /// The highest kick, onset, flux and drop since [`Self::frame`] was last called.
+    held: [f32; 4],
     /// Multiplier on bands, kick and onset (the composition's Reactivity).
     pub gain: f32,
     /// Release time of the bands in seconds.
@@ -218,11 +274,25 @@ impl DetailAnalyzer {
             onset_average: 0.0,
             kick: KickDetector::new(sample_rate, FFT_SIZE, SHORT_FFT),
             peak_db: FLOOR_DB,
+            centroid_now: 0.0,
+            onset_now: 0.0,
+            onset_recent: std::collections::VecDeque::new(),
+            onset_strength: 0.0,
+            loudness: LoudnessMeter::new(sample_rate),
+            loud_seconds: std::collections::VecDeque::with_capacity(LOUD_WINDOW + 1),
+            loud_second_hops: 0,
+            // fosfora's band edges round to the nearest bin, and the upper one is left out.
+            sub_bass_bins: {
+                let lo = ((FINE_EDGES[0] / hz_per_bin).round() as usize).min(bins - 1);
+                (lo, ((FINE_EDGES[1] / hz_per_bin).round() as usize).clamp(lo + 1, bins))
+            },
+            structure: StructureTracker::new(),
+            hops: 0,
             chroma_bins: range(CHROMA_LO_HZ, CHROMA_HI_HZ),
             note_energy: [0.0; PITCH_CLASSES],
             key: KeyDetector::new(),
             detail: Detail::default(),
-            held: [0.0; 3],
+            held: [0.0; 4],
             gain: 1.0,
             release: crate::DEFAULT_RELEASE,
         }
@@ -235,11 +305,11 @@ impl DetailAnalyzer {
 
     /// The values for a video frame: the latest hop's, with kick, onset and flux at the
     /// highest they reached since the last call, so a spike that rose and fell between two
-    /// frames is still seen.
+    /// frames is still seen. A drop lasts one hop, so it reads 1 on exactly one frame.
     pub fn frame(&mut self) -> Detail {
-        let [kick, onset, flux] = std::mem::take(&mut self.held);
+        let [kick, onset, flux, drop] = std::mem::take(&mut self.held);
         let d = self.detail;
-        Detail { kick: kick.max(d.kick), onset: onset.max(d.onset), flux: flux.max(d.flux), ..d }
+        Detail { kick: kick.max(d.kick), onset: onset.max(d.onset), flux: flux.max(d.flux), drop, ..d }
     }
 
     /// Appends mono samples (−1..1) and analyses every full hop among them.
@@ -295,8 +365,82 @@ impl DetailAnalyzer {
         self.kick(silent, dt);
         self.shape(&band_power, silent, dt);
         self.chroma(silent, dt);
+        self.zcr(silent, dt);
+        self.structure(silent, dt);
         let d = &self.detail;
-        self.held = [self.held[0].max(d.kick), self.held[1].max(d.onset), self.held[2].max(d.flux)];
+        self.held =
+            [self.held[0].max(d.kick), self.held[1].max(d.onset), self.held[2].max(d.flux), self.held[3].max(d.drop)];
+    }
+
+    /// Zero-crossing rate of the newest samples.
+    fn zcr(&mut self, silent: bool, dt: f32) {
+        // Not while the input is going quiet either: the silence would count as no crossings.
+        let newest = &self.history[FFT_SIZE - HOP..];
+        if silent || newest.iter().map(|s| s * s).sum::<f32>() < SILENCE_RMS * SILENCE_RMS * HOP as f32 {
+            return;
+        }
+        let newest = &self.history[FFT_SIZE - ZCR_SAMPLES..];
+        let crossings = newest.windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
+        let rate = crossings as f32 / (ZCR_SAMPLES - 1) as f32;
+        // A sine crosses zero twice a cycle.
+        let target = log_scale_or_zero(rate * self.sample_rate * 0.5);
+        let zcr = &mut self.detail.zcr;
+        let tau = if target > *zcr { ZCR_ATTACK } else { ZCR_RELEASE };
+        *zcr += (target - *zcr) * (1.0 - (-dt / tau).exp());
+    }
+
+    /// Build-up and drop: see [`crate::structure`].
+    fn structure(&mut self, silent: bool, dt: f32) {
+        let loudness = self.loudness.process(&self.history[FFT_SIZE - HOP..]);
+        // The level to shift by: the loudest second of the last minute.
+        let hops_per_second = (self.sample_rate / HOP as f32).round().max(1.0) as usize;
+        if self.loud_second_hops == 0 {
+            if self.loud_seconds.len() == LOUD_WINDOW {
+                self.loud_seconds.pop_front();
+            }
+            self.loud_seconds.push_back(SILENCE_LUFS);
+        }
+        self.loud_second_hops = (self.loud_second_hops + 1) % hops_per_second;
+        if let Some(now) = self.loud_seconds.back_mut() {
+            *now = now.max(loudness.short_term);
+        }
+        let loudest = self.loud_seconds.iter().copied().fold(LOUD_FLOOR_LUFS, f32::max);
+        let shift = LOUD_REFERENCE_LUFS - loudest;
+        let momentary = loudness.momentary + shift;
+        let gated = silent || momentary < STRUCTURE_GATE_LUFS;
+
+        let (lo, hi) = self.sub_bass_bins;
+        let sub_bass = (self.mag[lo..hi].iter().map(|m| m * m).sum::<f32>() / (hi - lo) as f32).sqrt();
+        let sub_bass = if sub_bass < 1e-10 {
+            0.0
+        } else {
+            ((db(sub_bass) + shift + SUBBASS_COMPENSATION_DB + LOUD_RANGE) / LOUD_RANGE).clamp(0.0, 1.0)
+        };
+
+        // Onset strength: this hop's rise against the strongest lately, held a moment.
+        let window = (ONSET_STRENGTH_WINDOW * self.sample_rate / HOP as f32) as usize;
+        if self.onset_recent.len() >= window.max(1) {
+            self.onset_recent.pop_front();
+        }
+        let rise = if gated { 0.0 } else { self.onset_now };
+        self.onset_recent.push_back(rise);
+        let strongest = self.onset_recent.iter().copied().fold(1e-6, f32::max);
+        self.onset_strength = (rise / strongest).min(1.0).max(self.onset_strength * (-dt / ONSET_STRENGTH_HOLD).exp());
+
+        let input = StructureInput {
+            loudness: ((momentary + LOUD_RANGE) / LOUD_RANGE).clamp(0.0, 1.0),
+            loudness_trend: ((loudness.momentary - loudness.short_term) / TREND_RANGE_LU).clamp(0.0, 1.0),
+            centroid: self.centroid_now,
+            sub_bass,
+            onset: self.onset_strength,
+        };
+        self.hops += 1;
+        let dropped = self.structure.process(&input, self.hops as f64 * f64::from(dt));
+        let d = &mut self.detail;
+        d.drop = (dropped && !silent) as u8 as f32;
+        let target = if silent { 0.0 } else { self.structure.buildup() };
+        let tau = if target > d.buildup { BUILDUP_ATTACK } else { BUILDUP_RELEASE };
+        d.buildup += (target - d.buildup) * (1.0 - (-dt / tau).exp());
     }
 
     /// The narrow bands, auto-gained as the four wide bands are.
@@ -341,6 +485,7 @@ impl DetailAnalyzer {
             rise += (logs[i] - before.max(floor.ln())).max(0.0);
         }
         let raw = if silent { 0.0 } else { rise / n as f32 };
+        self.onset_now = raw;
         self.onset_prev = logs;
         let over = raw - ONSET_OVER_AVERAGE * self.onset_average - ONSET_THRESHOLD;
         self.onset_average += (raw - self.onset_average) * (1.0 - (-dt / ONSET_AVERAGE).exp());
@@ -394,6 +539,7 @@ impl DetailAnalyzer {
                 (spread / BANDWIDTH_OCTAVES).min(1.0),
             ];
         }
+        self.centroid_now = target[0];
         let a = 1.0 - (-dt / SHAPE_SMOOTH).exp();
         let d = &mut self.detail;
         for (v, t) in [&mut d.brightness, &mut d.noisiness, &mut d.rolloff, &mut d.bandwidth].into_iter().zip(target) {
@@ -454,6 +600,11 @@ fn db(amplitude: f32) -> f32 {
 fn log_scale(hz: f32) -> f32 {
     let (lo, hi) = (BRIGHT_LO_HZ.log2(), BRIGHT_HI_HZ.log2());
     ((hz.max(1.0).log2() - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
+/// The same, but nothing at all reads 0 (as in fosfora's zero-crossing rate).
+fn log_scale_or_zero(hz: f32) -> f32 {
+    if hz > 0.0 { log_scale(hz) } else { 0.0 }
 }
 
 /// Key profiles, tonic first: the median pitch-class profiles Faraldo et al. derived from
@@ -877,5 +1028,126 @@ mod tests {
         assert!(a.detail().bands[0] > 0.9);
         a.reset();
         assert_eq!(a.detail(), Detail::default());
+    }
+
+    /// `secs` of a 120 bpm beat: a kick on every beat, a bass note under it, a hat between,
+    /// over a held chord.
+    fn groove(secs: f32) -> Vec<f32> {
+        let mut track = vec![0.0; (secs * R) as usize + RATE as usize];
+        for f in [220.0, 261.63, 329.63] {
+            add(&mut track, 0, &sine(f, 0.08, (secs * R) as usize));
+        }
+        let hat = noise(0.15, 1200);
+        for beat in 0..(secs * 2.0) as usize {
+            let at = beat * RATE as usize / 2;
+            add(&mut track, at, &kick(0.9));
+            add(&mut track, at, &bass_note(55.0, 0.35, 0.5));
+            add(&mut track, at + RATE as usize / 4, &hat);
+        }
+        track.truncate((secs * R) as usize);
+        track
+    }
+
+    /// `secs` of riser: noise through a filter that opens from 300 Hz to 12 kHz, growing
+    /// louder, with a snare roll that doubles its speed as it goes. No bass.
+    fn riser(secs: f32) -> Vec<f32> {
+        let n = (secs * R) as usize;
+        let white = noise(1.0, n);
+        let (mut low, mut high, mut last) = (0.0f32, 0.0f32, 0.0f32);
+        let mut out: Vec<f32> = (0..n)
+            .map(|i| {
+                let x = i as f32 / n as f32;
+                let cutoff = 300.0 * 40f32.powf(x);
+                low += (white[i] - low) * (1.0 - (-TAU * cutoff / R).exp());
+                // A 200 Hz high-pass keeps the sweep out of the bass.
+                high = 0.975 * (high + low - last);
+                last = low;
+                high * (0.08 + 0.25 * x)
+            })
+            .collect();
+        let (mut t, snare) = (0.0f32, noise(0.15, 2400));
+        while t < secs - 0.1 {
+            let burst: Vec<f32> = snare.iter().enumerate().map(|(i, s)| s * (1.0 - i as f32 / 2400.0)).collect();
+            add(&mut out, (t * R) as usize, &burst);
+            t += 0.5 / 2f32.powf((4.0 * t / secs).floor());
+        }
+        out
+    }
+
+    /// Half a minute of beat, an eight second riser, and the beat back.
+    fn riser_into_drop(amp: f32) -> Vec<f32> {
+        let mut track = groove(32.0);
+        track.extend(riser(8.0));
+        track.extend(groove(20.0));
+        track.iter().map(|s| s * amp).collect()
+    }
+
+    /// The times of the frames that read a drop, and the highest build-up in each second.
+    fn structure_of(signal: &[f32], frame: usize) -> (Vec<f32>, Vec<f32>) {
+        let mut a = DetailAnalyzer::new(RATE);
+        let details = run(&mut a, signal, frame);
+        let per_second = RATE as usize / frame;
+        let drops =
+            details.iter().enumerate().filter(|(_, d)| d.drop > 0.5).map(|(i, _)| (i * frame) as f32 / R).collect();
+        let buildup = details.chunks(per_second).map(|c| c.iter().map(|d| d.buildup).fold(0.0, f32::max)).collect();
+        (drops, buildup)
+    }
+
+    #[test]
+    fn a_riser_builds_up_and_the_beat_coming_back_is_a_drop() {
+        let (drops, buildup) = structure_of(&riser_into_drop(0.5), 800);
+        assert!(buildup[15..32].iter().all(|b| *b < 0.3), "the beat alone is no build-up: {buildup:?}");
+        assert!(buildup[36..40].iter().all(|b| *b > 0.4), "the riser is: {buildup:?}");
+        assert!(buildup[45..].iter().all(|b| *b < 0.3), "and it is over after the drop: {buildup:?}");
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!((40.0..40.6).contains(&drops[0]), "{drops:?}");
+    }
+
+    #[test]
+    fn build_up_and_drop_do_not_depend_on_the_input_level_or_the_frame_rate() {
+        let (drops, buildup) = structure_of(&riser_into_drop(0.5), 800);
+        // 30 dB quieter, and at 30 frames a second instead of 60.
+        let (quiet_drops, quiet_buildup) = structure_of(&riser_into_drop(0.5 * 0.0316), 800);
+        assert_eq!(quiet_drops.len(), 1, "{quiet_drops:?}");
+        assert!((quiet_drops[0] - drops[0]).abs() < 0.11, "{drops:?} {quiet_drops:?}");
+        for (a, b) in buildup.iter().zip(&quiet_buildup).skip(5) {
+            assert!((a - b).abs() < 0.05, "{buildup:?}\n{quiet_buildup:?}");
+        }
+        let (slow_drops, _) = structure_of(&riser_into_drop(0.5), 1600);
+        assert_eq!(slow_drops.len(), 1, "a drop is one frame long at any frame rate: {slow_drops:?}");
+    }
+
+    #[test]
+    fn a_steady_beat_never_drops_and_silence_ends_a_build_up() {
+        let (drops, buildup) = structure_of(&groove(70.0), 800);
+        assert!(drops.is_empty(), "{drops:?}");
+        assert!(buildup[15..].iter().all(|b| *b < 0.3), "{buildup:?}");
+
+        let mut a = DetailAnalyzer::new(RATE);
+        let mut track = groove(20.0);
+        track.extend(riser(8.0));
+        run(&mut a, &track, 800);
+        assert!(a.detail().buildup > 0.4);
+        let quiet = run(&mut a, &vec![0.0; 2 * RATE as usize], 800);
+        assert!(quiet.last().unwrap().buildup < 0.01);
+        assert!(quiet.iter().all(|d| d.drop == 0.0));
+    }
+
+    #[test]
+    fn zero_crossing_rate_tells_a_tone_from_hiss() {
+        let mut a = DetailAnalyzer::new(RATE);
+        run(&mut a, &sine(200.0, 0.5, RATE as usize), 800);
+        // A 200 Hz tone crosses like a 200 Hz tone: log2(200/40) / log2(18000/40) = 0.26.
+        let tone = a.detail().zcr;
+        assert!((tone - 0.263).abs() < 0.01, "{tone}");
+        run(&mut a, &noise(0.5, RATE as usize), 800);
+        // White noise crosses on every other sample: half of Nyquist.
+        let hiss = a.detail().zcr;
+        assert!((hiss - 0.93).abs() < 0.03, "{hiss}");
+        // It holds through silence, and level doesn't change it.
+        run(&mut a, &vec![0.0; RATE as usize], 800);
+        assert!((a.detail().zcr - hiss).abs() < 0.01);
+        run(&mut a, &noise(0.005, RATE as usize), 800);
+        assert!((a.detail().zcr - hiss).abs() < 0.02);
     }
 }

@@ -32,12 +32,14 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
-## fosfora audio analysis and kick model
+## fosfora audio analysis, kick model and build-up and drop detector
 
-openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs` and `kick.rs`) includes code
+openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs`, `kick.rs`, `loudness.rs` and
+`structure.rs`) includes code
 ported from [fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond: the
 kick detector and its trained model (`kick_model.json`, included unchanged), the key detector,
-and the band and brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
+the loudness meter, the build-up and drop detector, the zero-crossing rate, and the band and
+brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
 under the MIT licence, reproduced in
 [packaging/licenses/fosfora-LICENSE-MIT.txt](packaging/licenses/fosfora-LICENSE-MIT.txt). The
 Creative Commons tracks the kick model was trained on are credited in

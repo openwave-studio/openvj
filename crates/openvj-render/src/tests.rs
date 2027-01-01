@@ -2152,3 +2152,51 @@ fn fosfora_overlays_keep_their_transparency() {
     assert!(m[1] > 0.3, "the frame is drawn over the red: {m:?}");
     set_library(openvj_core::EffectLibrary::builtin());
 }
+
+/// Build-up, drop and the zero-crossing rate reach the fosfora pieces that read them.
+#[test]
+fn fosfora_pieces_read_buildup_drop_and_zero_crossings() {
+    use openvj_core::{effect_folders::Scanner, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if engine(96, 54).is_none() {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
+    set_library(Scanner::new(vec![dir], check_effect).scan().unwrap().into_library());
+    // The picture after eight frames, the last ones with `tweak` applied to the audio.
+    let shot = |id: &str, tweak: &dyn Fn(&mut ModInputs)| -> Vec<u8> {
+        let mut e = engine(96, 54).unwrap();
+        let mut comp = Composition::new(96, 54, 1, 1);
+        comp.set_clip(0, 0, ClipSource::isf(id));
+        comp.trigger(0, 0, 0.0);
+        for frame in 0..8 {
+            let now = 0.5 + frame as f64 / 30.0;
+            let tone: Vec<f32> = (0..1600)
+                .map(|i| ((now * 48_000.0 + i as f64) * 110.0 / 48_000.0 * std::f64::consts::TAU).sin() as f32 * 0.6)
+                .collect();
+            e.set_audio_samples(&tone, 48_000, 1.0);
+            let mut i = lively(now);
+            if frame >= 6 {
+                tweak(&mut i);
+            }
+            e.render(&comp, now, &i, None);
+        }
+        assert!(e.effect_error(id).is_none(), "{id}: {:?}", e.effect_error(id));
+        e.read_target(e.output())
+    };
+    let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 2).count();
+    let cases: [(&str, &str, &dyn Fn(&mut ModInputs)); 4] = [
+        ("pfx-tessera", "drop", &|i| i.detail.drop = 1.0),
+        ("pfx-fenestra", "drop", &|i| i.detail.drop = 1.0),
+        ("pfx-reticle", "build-up", &|i| i.detail.buildup = 1.0),
+        ("pfx-beam", "zero-crossing rate", &|i| i.detail.zcr = 0.95),
+    ];
+    for (id, what, tweak) in cases {
+        let plain = shot(id, &|_| {});
+        assert_eq!(differ(&plain, &shot(id, &|_| {})), 0, "{id} draws the same picture twice");
+        let changed = differ(&plain, &shot(id, tweak));
+        assert!(changed > 50, "{id} should change with {what}: {changed} values differ");
+    }
+    set_library(openvj_core::EffectLibrary::builtin());
+}

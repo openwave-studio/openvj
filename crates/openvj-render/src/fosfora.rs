@@ -564,7 +564,10 @@ impl FosforaVisual {
         u[15] = d.noisiness;
         u[16] = d.rolloff;
         u[17] = d.bandwidth;
+        u[18] = d.zcr;
         u[19] = d.onset;
+        u[85] = d.buildup;
+        u[86] = d.drop;
 
         // The beat and bar clocks, four beats to the bar.
         let beat = inputs.beat.max(0.0);

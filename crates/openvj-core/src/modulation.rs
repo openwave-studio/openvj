@@ -51,6 +51,12 @@ pub struct AudioDetail {
     pub rolloff: f32,
     /// Spread around the centroid, 0..1.
     pub bandwidth: f32,
+    /// Zero-crossing rate on the brightness scale: low for bass and tones, high for hiss.
+    pub zcr: f32,
+    /// 0..1, rising over the seconds of a riser before a drop.
+    pub buildup: f32,
+    /// 1 on the frame a drop lands, else 0.
+    pub drop: f32,
     /// Strength of each pitch class from C, 0..1.
     pub chroma: [f32; 12],
     /// The strongest pitch class lately, 0 = C.
