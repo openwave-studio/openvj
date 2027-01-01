@@ -3,30 +3,30 @@
 ## The Visual interface
 
 ```rust
-/// Something that makes or changes a picture. One instance per use (a clip's generator,
-/// one effect in one chain), kept by the engine between frames.
+/// One use of a kind of visual (one effect in one chain, one clip's generator), kept by
+/// the engine between frames.
 pub trait Visual: Send {
-    /// Records this frame's work and returns the picture holding the result.
-    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Target;
+    /// Records this frame's work and returns the picture holding the result, or `None`
+    /// when there is nothing to show (an effect's input then passes through).
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target>;
 }
 
 pub struct VisualIo<'a> {
-    /// Pictures in: none for a source, one for an effect, two for a transition.
-    pub inputs: &'a [Target],
-    /// Where the result should go when the caller needs it in a given picture.
-    pub dst: Option<&'a Target>,
-    /// Parameter values, already modulated, by input name.
-    pub params: &'a Values,
-    /// The Visual's own clock (clip time for sources, composition time for effects).
-    pub time: f64,
-    pub size: (u32, u32),
+    pub src: &'a Target,          // an effect's input; a transparent texel for a generator
+    pub dst: Option<&'a Target>,  // where the result must go, when the caller needs that
+    pub what: What<'a>,           // an Effect (effect or ISF generator) or a Clip (any other source)
+    pub time: f64,                // clip time for a source, composition time for an effect
+    pub inputs: &'a ModInputs,
+    pub head: Option<(HeadFit, [f32; 2])>, // the first signal: the tracked head in `src`
 }
 
 pub struct FrameCx<'a> {
-    pub gpu: &'a Gpu,             // device, queue, samplers, shared pipelines
-    pub pool: &'a mut Pool,       // pictures leased for this frame
-    pub rec: &'a mut Recorder,    // the frame's ordered steps
-    pub frame: &'a FrameInfo,     // now, frame number, ModInputs, spectrum and PCM
+    pub gpu: &'a Gpu,             // device, queue, samplers, the shared shader module
+    pub assets: &'a mut Assets,   // compiled effects, imported images, meshes
+    pub pool: &'a mut Pool,       // pictures leased while the frame is recorded
+    pub passes: &'a mut Vec<Pass>, // the frame's ordered steps
+    pub spectrum: &'a wgpu::TextureView,
+    pub shadertoy_audio: &'a wgpu::TextureView,
 }
 ```
 
