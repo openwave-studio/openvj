@@ -255,6 +255,9 @@ impl EffectDef {
             }
             // Shadertoy code copied as is: a generator with no inputs.
             None if crate::shadertoy::uses_word(source, "mainImage") => ("{}", source),
+            None if crate::gl_transition::is_gl_transition(source) => {
+                return crate::gl_transition::parse(source, fallback_id);
+            }
             None => return Err("missing the ISF header (a /* { … } */ comment at the top)".into()),
         };
         let json: Value = serde_json::from_str(header).map_err(|e| format!("ISF header: {e}"))?;
@@ -318,9 +321,19 @@ impl EffectDef {
         out
     }
 
-    /// Image inputs other than `inputImage` (not supported yet).
+    /// Image inputs other than `inputImage`: pictures the caller hands in by name.
     pub fn extra_images(&self) -> impl Iterator<Item = &InputDef> {
         self.inputs.iter().filter(|i| i.ty == InputType::Image && i.name != "inputImage")
+    }
+
+    /// A transition between two pictures (the ISF convention): image inputs `startImage`
+    /// and `endImage`, and a float `progress` that runs from 0 to 1.
+    pub fn is_transition(&self) -> bool {
+        use crate::gl_transition::{END_IMAGE, PROGRESS, START_IMAGE};
+        let image = |name: &str| self.inputs.iter().any(|i| i.name == name && i.ty == InputType::Image);
+        image(START_IMAGE)
+            && image(END_IMAGE)
+            && self.inputs.iter().any(|i| i.name == PROGRESS && matches!(i.ty, InputType::Float { .. }))
     }
 }
 

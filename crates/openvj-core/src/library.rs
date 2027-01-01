@@ -73,6 +73,40 @@ const STARTER_PICKS: &[&str] = &[
     "isf:Gn Vasulkas FX",
 ];
 
+/// Transitions listed first in the Clip tab's Transition picker (effect ids). The rest of the
+/// bundled transitions follow under them.
+pub const TRANSITION_PICKS: &[&str] = &[
+    "glt-DirectionalWipe",
+    "glt-Directional",
+    "glt-Cube",
+    "glt-Doorway",
+    "glt-BookFlip",
+    "glt-InvertedPageCurl",
+    "glt-CrossWarp",
+    "glt-CrossZoom",
+    "glt-Dreamy",
+    "glt-Morph",
+    "glt-Ripple",
+    "glt-WaterDrop",
+    "glt-Swirl",
+    "glt-Kaleidoscope",
+    "glt-CircleOpen",
+    "glt-ZoomInCircles",
+    "glt-WindowSlices",
+    "glt-Wind",
+    "glt-Pixelize",
+    "glt-Mosaic",
+    "glt-Hexagonalize",
+    "glt-GlitchMemories",
+    "glt-GlitchDisplace",
+    "glt-FilmBurn",
+];
+
+/// The pack an effect, generator or transition file belongs to, as the library names it.
+pub fn pack_name(t: &EffectType) -> String {
+    isf_pack(&t.def, t.path.as_deref())
+}
+
 /// What an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -623,6 +657,9 @@ fn isf_pack(def: &EffectDef, path: Option<&Path>) -> String {
 fn title_case(folder: &str) -> String {
     if folder.chars().any(|c| c.is_uppercase()) {
         return folder.to_owned();
+    }
+    if folder == "gl-transitions" {
+        return "GL Transitions".to_owned();
     }
     folder
         .split(['-', '_', ' '])
@@ -1204,6 +1241,11 @@ mod tests {
         let picked = |id: &str| library.items().iter().any(|i| i.id == id);
         let missing: Vec<_> = STARTER_PICKS.iter().filter(|id| !picked(id)).collect();
         assert!(missing.is_empty(), "starter picks not bundled: {missing:?}");
+        // Transitions are picked in the Clip tab, not listed with effects and sources.
+        assert!(lib.transitions().len() > 500, "found {}", lib.transitions().len());
+        assert!(library.items().iter().all(|i| lib.transition(i.id.trim_start_matches("isf:")).is_none()));
+        let missing: Vec<_> = TRANSITION_PICKS.iter().filter(|id| lib.transition(id).is_none()).collect();
+        assert!(missing.is_empty(), "transition picks not bundled: {missing:?}");
     }
     #[test]
     fn presets_save_as_new_files_and_list_as_kept_items() {

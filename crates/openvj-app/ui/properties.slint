@@ -11,6 +11,7 @@ import { Timeline, ClipTimeline } from "timeline.slint";
 import { FxMenu, FxMenuButton } from "fx_menu.slint";
 import { PoolSection } from "pools.slint";
 import { LinkRows } from "links.slint";
+import { Transitions, TransitionPicker } from "transitions.slint";
 
 /// One effect in a chain: header with bypass, menu, reorder and remove, then its parameters.
 /// Clicking the header selects the card for Cmd+C / Cmd+V / Cmd+D.
@@ -300,9 +301,7 @@ export component PropertiesPanel inherits Rectangle {
     in property <[EffectData]> clip-transform;
     in property <[string]> play-modes;
     in property <int> clip-play-mode;
-    in property <[string]> transition-styles;
     in property <[string]> transition-lengths;
-    in property <int> clip-transition;
     in property <int> clip-transition-length;
     in property <bool> clip-transition-has-length;
     in property <[string]> autopilot-modes;
@@ -341,7 +340,6 @@ export component PropertiesPanel inherits Rectangle {
     callback clip-to-playlist();
     callback clip-restart();
     callback clip-play-mode-picked(int);
-    callback clip-transition-picked(int);
     callback clip-transition-length-picked(int);
     callback clip-autopilot-picked(int);
     callback clip-router-input-picked(int);
@@ -769,12 +767,7 @@ export component PropertiesPanel inherits Rectangle {
                 // Resolume 7.25's individual clip transition: how this clip comes in.
                 LabelledRow {
                     label: "Transition";
-                    BlendPicker {
-                        height: 22px;
-                        modes: root.transition-styles;
-                        current: root.clip-transition;
-                        picked(i) => { root.clip-transition-picked(i); }
-                    }
+                    TransitionPicker { }
                 }
                 if root.clip-transition-has-length: LabelledRow {
                     label: "Length";
@@ -784,6 +777,15 @@ export component PropertiesPanel inherits Rectangle {
                         current: root.clip-transition-length;
                         picked(i) => { root.clip-transition-length-picked(i); }
                     }
+                }
+                // The settings of a shader transition (direction, colours, counts).
+                for p in Transitions.params: ModParam {
+                    data: p;
+                    midi-prefix: "p:" + Scope.clip-transition + ":0:";
+                    set(i, v) => { root.param-set(Scope.clip-transition, 0, i, v); }
+                    mod-source(i, s) => { root.param-mod(Scope.clip-transition, 0, i, s); }
+                    mod-amount(i, a) => { root.param-mod-amount(Scope.clip-transition, 0, i, a); }
+                    mod-tempo(i, r) => { root.param-mod-tempo(Scope.clip-transition, 0, i, r); }
                 }
                 // Resolume's clip Autopilot: what to launch when this clip finishes a pass.
                 LabelledRow {

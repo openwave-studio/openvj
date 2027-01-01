@@ -59,7 +59,7 @@ impl Engine {
         } else {
             self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
         };
-        match self.run_visual(passes, what, key, &blank, Some(&dst), time, inputs, slot != 2) {
+        match self.run_visual(passes, what, key, &blank, Some(&dst), time, inputs, slot != 2, &[], None) {
             Some(out) if out.id != target.id => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
             Some(_) => {}
             None => passes.push(Pass::clear(target, TRANSPARENT)),
@@ -124,6 +124,8 @@ impl Engine {
 
     /// Records one frame of the visual `what` names: the instance `key`, made on first use and
     /// kept while it is used every frame. See [`visual::Visual::record`] for the result.
+    /// `pictures` are more pictures in, by name, and `progress` a transition's progress
+    /// (see [`visual::VisualIo`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_visual(
         &mut self,
@@ -135,6 +137,8 @@ impl Engine {
         time: f64,
         inputs: &ModInputs,
         full: bool,
+        pictures: &[(&str, &Target)],
+        progress: Option<f32>,
     ) -> Option<Target> {
         self.fx_seen.insert(key);
         let visual = self.instances.entry(key).or_insert_with(|| visual::make(what));
@@ -156,7 +160,42 @@ impl Engine {
             frame_no: self.frame_no,
             size: (self.targets.output.width, self.targets.output.height),
         };
-        visual.record(&mut cx, &visual::VisualIo { src, dst, what, time, inputs, head: self.head_now, full })
+        let head = self.head_now;
+        visual.record(&mut cx, &visual::VisualIo { src, dst, pictures, progress, what, time, inputs, head, full })
+    }
+
+    /// Mixes `from` and `to` into `dst` with a shader transition at `progress`: the two are
+    /// handed in as `startImage` and `endImage`. Without a transition, or when its file is
+    /// missing or doesn't compile, they crossfade.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn transition_passes(
+        &mut self,
+        passes: &mut Vec<Pass>,
+        transition: Option<&Effect>,
+        layer: usize,
+        from: &Target,
+        to: &Target,
+        dst: &Target,
+        progress: f32,
+        now: f64,
+        inputs: &ModInputs,
+    ) {
+        use openvj_core::gl_transition::{END_IMAGE, START_IMAGE};
+        let out = transition.and_then(|fx| {
+            // One instance per layer, so a copied clip's transition can run on two at once.
+            let key = visual::Key::Fx(fx.uid ^ ((layer as u64 + 1) << 40));
+            let pictures = [(START_IMAGE, from), (END_IMAGE, to)];
+            let what = visual::What::Effect(fx);
+            self.run_visual(passes, what, key, from, Some(dst), now, inputs, true, &pictures, Some(progress))
+        });
+        match out {
+            Some(out) if out.id == dst.id => {}
+            Some(out) => {
+                passes.push(Self::blend_pass(dst, &out, &out, MODE_MIX, 0.0));
+                self.pool.release(&out);
+            }
+            None => passes.push(Self::blend_pass(dst, from, to, MODE_MIX, progress)),
+        }
     }
 
     /// Runs `src` through the enabled effects of a chain and returns the target holding the
@@ -183,6 +222,8 @@ impl Engine {
                 now,
                 inputs,
                 true,
+                &[],
+                None,
             );
             let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
@@ -367,6 +408,31 @@ impl Engine {
                 pair => pair,
             };
             let (src, opacity) = match (incoming, outgoing) {
+                // A shader transition mixes the two clips itself; a clip coming in on an
+                // empty layer transitions from a transparent picture.
+                (Some((inc, inc_t)), out) if frame.shader.is_some() && frame.crossfade && frame.mix < 1.0 => {
+                    let from = match out {
+                        Some((out, out_t)) => {
+                            self.draw_clip(&mut passes, &t, out, out_t, &t.clip_a, now, &out_inputs, preview, 0);
+                            t.clip_a.clone()
+                        }
+                        None => self.gpu.blank.clone(),
+                    };
+                    self.draw_clip(&mut passes, &t, inc, inc_t, &t.clip_b, now, &inc_inputs, preview, 0);
+                    self.transition_passes(
+                        &mut passes,
+                        frame.shader,
+                        layer_index,
+                        &from,
+                        &t.clip_b,
+                        &t.layer_mix,
+                        frame.mix,
+                        now,
+                        &inc_inputs,
+                    );
+                    let gain = frame.gains.1 + (frame.gains.0 - frame.gains.1) * frame.mix;
+                    (&t.layer_mix, layer_opacity * gain)
+                }
                 (Some((clip, time)), None) => {
                     self.draw_clip(&mut passes, &t, clip, time, &t.clip_a, now, &inc_inputs, preview, 0);
                     (&t.clip_a, layer_opacity * frame.weights.1 * frame.gains.0)

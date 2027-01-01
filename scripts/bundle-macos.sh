@@ -47,7 +47,7 @@ sed -e "s/__VERSION__/$version/" -e "s/__SHORT_VERSION__/$short_version/" \
   packaging/macos/Info.plist >"$contents/Info.plist"
 printf 'APPL????' >"$contents/PkgInfo"
 
-# Bundled ISF shaders (Ghost Arcade, AGPL-3.0; Vidvox and Gnomalab, MIT), each pack with its
+# Bundled shaders (Ghost Arcade, AGPL-3.0; Vidvox, Gnomalab and GL Transitions, MIT), each pack with its
 # LICENSE and NOTICE.
 if [[ -d shaders ]]; then
   ditto shaders "$contents/Resources/shaders"
