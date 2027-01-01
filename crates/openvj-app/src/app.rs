@@ -34,7 +34,8 @@ use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
     LayerData, Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
-    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline,
+    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline, TransitionRow,
+    Transitions,
 };
 
 // The effect card and chain menus: copy/paste and presets.
@@ -77,10 +78,15 @@ mod scope {
     pub const OVERLAY: i32 = 12;
     /// The selected layer's media overlay colour; the owner is ignored.
     pub const OVERLAY_LOOK: i32 = 13;
+    /// The selected clip's shader transition; the owner is ignored.
+    pub const CLIP_TRANSITION: i32 = 14;
 
     /// Scopes whose parameters belong to an effect (a chain entry or a Transform).
     pub fn is_effect(scope: i32) -> bool {
-        matches!(scope, COMP_FX | LAYER_FX | GROUP_FX | CLIP_FX | LAYER_TF | CLIP_TF | LAYER_LOOK | OVERLAY_LOOK)
+        matches!(
+            scope,
+            COMP_FX | LAYER_FX | GROUP_FX | CLIP_FX | LAYER_TF | CLIP_TF | LAYER_LOOK | OVERLAY_LOOK | CLIP_TRANSITION
+        )
     }
 }
 
@@ -379,6 +385,13 @@ pub struct App {
     /// The selected layer's META look, as a one-effect chain.
     layer_look: EffectModels,
     clip_tf: EffectModels,
+    /// The settings of the selected clip's shader transition.
+    transition_params: Rc<VecModel<ParamData>>,
+    /// The Transition picker's lines and the search text they were made for.
+    transition_rows: Rc<VecModel<TransitionRow>>,
+    transition_query: String,
+    /// The effect library the picker's lines were made from.
+    transition_generation: Option<u64>,
 
     /// Undo and redo of edits made in the UI (see [`openvj_core::history`]).
     pub history: openvj_core::history::History,
@@ -542,6 +555,10 @@ impl App {
             layer_tf: EffectModels::default(),
             layer_look: EffectModels::default(),
             clip_tf: EffectModels { restartable: true, ..Default::default() },
+            transition_params: Rc::new(VecModel::default()),
+            transition_rows: Rc::new(VecModel::default()),
+            transition_query: String::new(),
+            transition_generation: None,
             history: openvj_core::history::History::new(),
             grid_dirty: true,
             props_dirty: true,
@@ -613,7 +630,9 @@ impl App {
         let names =
             |v: Vec<&str>| ModelRc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>()));
         ui.set_play_modes(names(PlayMode::ALL.iter().map(|m| m.name()).collect()));
-        ui.set_transition_styles(names(ClipTransition::STYLE_NAMES.to_vec()));
+        let transitions = ui.global::<Transitions>();
+        transitions.set_rows(ModelRc::from(self.transition_rows.clone()));
+        transitions.set_params(ModelRc::from(self.transition_params.clone()));
         let lengths: Vec<SharedString> =
             ClipTransition::LENGTHS.iter().map(|s| openvj_core::length_label(*s).into()).collect();
         ui.set_transition_lengths(ModelRc::new(VecModel::from(lengths)));
@@ -1336,6 +1355,7 @@ impl App {
         if self.browser_dirty {
             self.browser_dirty = false;
             self.sync_browser(ui);
+            self.sync_transition_rows();
         }
         if self.library_dirty {
             self.library_dirty = false;
@@ -1587,6 +1607,11 @@ impl App {
         };
         self.clip_fx.update_marked(clip.map_or(&[][..], |c| &c.effects), &inputs, &mark);
         self.clip_tf.update(clip.map_or(&[][..], |c| std::slice::from_ref(&c.transform)), &inputs);
+        let shader = clip.and_then(|c| c.transition.shader());
+        update_model(
+            &self.transition_params,
+            shader.map_or(Vec::new(), |fx| crate::transitions::param_rows(fx, &inputs)),
+        );
         if let Some(clip) = clip {
             if let ClipSource::Generator { kind } = clip.source {
                 for (i, spec) in kind.params().iter().enumerate() {
@@ -1906,7 +1931,9 @@ impl App {
             ui.set_clip_path(path.into());
             ui.set_preview_label(clip.name.as_str().into());
             ui.set_clip_play_mode(clip.play_mode.index() as i32);
-            ui.set_clip_transition(clip.transition.style_index() as i32);
+            let transitions = ui.global::<Transitions>();
+            transitions.set_current(crate::transitions::key(&clip.transition).into());
+            transitions.set_current_name(crate::transitions::name(&clip.transition).into());
             ui.set_clip_transition_has_length(clip.transition.has_length());
             let length = clip.transition.length().and_then(|l| ClipTransition::LENGTHS.iter().position(|s| *s == l));
             ui.set_clip_transition_length(length.map_or(-1, |i| i as i32));
@@ -2346,11 +2373,30 @@ impl App {
         }
     }
 
-    /// Transition picker in the Clip tab: Layer, Cut, Crossfade or Fade out, then in.
-    pub fn clip_transition(&mut self, style: usize) {
-        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
-            clip.transition = clip.transition.with_style(style);
+    /// Transition picker in the Clip tab: Layer, Cut, Crossfade, Fade out, then in, or a
+    /// shader transition (see [`crate::transitions::key`]).
+    pub fn clip_transition(&mut self, key: &str) {
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c))
+            && let Some(picked) = crate::transitions::picked(&clip.transition, key)
+        {
+            clip.transition = picked;
             self.props_dirty = true;
+        }
+    }
+
+    /// The Transition picker's search text changed (or it opened, with none).
+    pub fn transition_search(&mut self, query: &str) {
+        self.transition_query = query.to_owned();
+        self.transition_generation = None;
+        self.sync_transition_rows();
+    }
+
+    /// Refreshes the Transition picker's lines when the search or the effect library changed.
+    pub(crate) fn sync_transition_rows(&mut self) {
+        let lib = library();
+        if self.transition_generation != Some(lib.generation) {
+            self.transition_generation = Some(lib.generation);
+            update_model(&self.transition_rows, crate::transitions::rows(&lib, &self.transition_query));
         }
     }
 
@@ -3526,6 +3572,7 @@ impl App {
             scope::LAYER_LOOK => self.comp.layers.get_mut(self.selected_layer).map(|l| &mut l.look),
             scope::OVERLAY_LOOK => self.comp.layers.get_mut(self.selected_layer)?.overlay.as_mut().map(|o| &mut o.look),
             scope::CLIP_TF => self.selected_clip_mut().map(|c| &mut c.transform),
+            scope::CLIP_TRANSITION => self.selected_clip_mut().and_then(|c| c.transition.shader_mut()),
             _ => self.effects_mut(scope)?.get_mut(usize::try_from(owner).ok()?),
         }
     }
@@ -4690,7 +4737,7 @@ fn beat_choice(beats: f32) -> usize {
 }
 
 /// A modulatable row; the display shows the live value. Double-clicking the bar resets it to `reset`.
-fn param_row(
+pub(crate) fn param_row(
     index: usize,
     name: &str,
     p: &Param,

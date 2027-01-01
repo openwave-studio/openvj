@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::effect::{EffectError, EffectLibrary, EffectType, is_builtin, set_library};
+use crate::gl_transition::{END_IMAGE, START_IMAGE};
 use crate::isf::EffectDef;
 
 /// Checks that an effect's GLSL compiles (openvj-render provides one using naga).
@@ -86,13 +87,18 @@ pub struct ScanResult {
     pub effects: Vec<Arc<EffectType>>,
     /// ISF generators (files without an `inputImage`), which play as clips.
     pub generators: Vec<Arc<EffectType>>,
+    /// Transitions between two clips (ISF files with a start and an end image, and
+    /// gl-transitions files).
+    pub transitions: Vec<Arc<EffectType>>,
     pub errors: Vec<EffectError>,
 }
 
 impl ScanResult {
     /// The built-ins plus everything found.
     pub fn into_library(self) -> EffectLibrary {
-        EffectLibrary::with(self.effects, self.errors).with_generators(self.generators)
+        EffectLibrary::with(self.effects, self.errors)
+            .with_generators(self.generators)
+            .with_transitions(self.transitions)
     }
 }
 
@@ -144,9 +150,12 @@ impl Scanner {
                         result.errors.push(clash(path, t, &first.display().to_string()));
                     } else {
                         taken.insert(id.to_owned(), path.clone());
-                        match t.is_generator() {
-                            true => result.generators.push(t.clone()),
-                            false => result.effects.push(t.clone()),
+                        if t.def.is_transition() {
+                            result.transitions.push(t.clone());
+                        } else if t.is_generator() {
+                            result.generators.push(t.clone());
+                        } else {
+                            result.effects.push(t.clone());
                         }
                     }
                 }
@@ -154,6 +163,7 @@ impl Scanner {
         }
         result.effects.sort_by_key(|t| t.name().to_lowercase());
         result.generators.sort_by_key(|t| t.name().to_lowercase());
+        result.transitions.sort_by_key(|t| t.name().to_lowercase());
         result.errors.sort_by_key(|e| e.name.to_lowercase());
         Some(result)
     }
@@ -167,7 +177,7 @@ fn clash(path: &Path, t: &EffectType, other: &str) -> EffectError {
     }
 }
 
-/// Collects `.fs` files (and Shadertoy `.glsl` files) under `dir`, skipping hidden entries.
+/// Collects `.fs` files (and Shadertoy and gl-transitions `.glsl` files) under `dir`, skipping hidden entries.
 fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
     if depth > 8 {
         return;
@@ -181,18 +191,20 @@ fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
             find_fs(&path, out, depth + 1);
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs")) || is_shadertoy_glsl(&path) {
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs")) || is_shader_glsl(&path) {
             let has_vs = path.with_extension("vs").is_file();
             out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), has_vs }));
         }
     }
 }
 
-/// A `.glsl` file holding Shadertoy code (a `mainImage` function), copied from the site.
-/// Other `.glsl` files are left alone: they may be includes for other apps.
-fn is_shadertoy_glsl(path: &Path) -> bool {
+/// A `.glsl` file holding Shadertoy code (a `mainImage` function), copied from the site, or
+/// a gl-transitions transition. Other `.glsl` files are left alone: they may be includes
+/// for other apps.
+fn is_shader_glsl(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glsl"))
-        && std::fs::read_to_string(path).is_ok_and(|s| crate::shadertoy::uses_word(&s, "mainImage"))
+        && std::fs::read_to_string(path)
+            .is_ok_and(|s| crate::shadertoy::uses_word(&s, "mainImage") || crate::gl_transition::is_gl_transition(&s))
 }
 
 fn load(path: &Path, stamp: Stamp, check: Check) -> Loaded {
@@ -213,7 +225,9 @@ fn load(path: &Path, stamp: Stamp, check: Check) -> Loaded {
     if stamp.has_vs {
         return error(name, "custom vertex shaders (.vs files) aren't supported yet".into());
     }
-    if let Some(img) = def.extra_images().next() {
+    // A transition is handed its start and end pictures; other pictures have no source yet.
+    let handed = |name: &str| def.is_transition() && [START_IMAGE, END_IMAGE].contains(&name);
+    if let Some(img) = def.extra_images().find(|i| !handed(&i.name)) {
         return error(name, format!("image input \"{}\" isn't supported yet", img.name));
     }
     if let Err(e) = check(&def) {

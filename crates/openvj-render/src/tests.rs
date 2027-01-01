@@ -1566,11 +1566,28 @@ fn bundled_shaders_render() {
     let lib = r.into_library();
     let gens: Vec<String> = lib.generators().iter().map(|t| t.id().to_owned()).collect();
     let fxs: Vec<String> = lib.all().iter().filter(|t| t.path.is_some()).map(|t| t.id().to_owned()).collect();
+    let transitions: Vec<String> = lib.transitions().iter().map(|t| t.id().to_owned()).collect();
     set_library(lib);
     let mut failed = Vec::new();
     let (mut fx_comp, _) = split_comp(&mut e);
-    for (id, is_gen) in gens.iter().map(|g| (g, true)).chain(fxs.iter().map(|f| (f, false))) {
-        let comp = if is_gen {
+    // Two clips, the second halfway through its own transition at the times rendered below.
+    let mut tr_comp = Composition::new(32, 32, 1, 2);
+    for (col, rgba) in [(0, [255, 0, 0, 255]), (1, [0, 0, 255, 255])] {
+        let id = tr_comp.set_clip(0, col, ClipSource::Image { path: "t.png".into() }).unwrap();
+        e.set_media_frame(id, 2, 2, &rgba.repeat(4));
+    }
+    tr_comp.trigger(0, 0, 0.0);
+    tr_comp.tick(0.5, 1.0);
+    let kinds = [(&gens, 0), (&fxs, 1), (&transitions, 2)];
+    for (id, kind) in kinds.iter().flat_map(|(ids, kind)| ids.iter().map(move |id| (id, *kind))) {
+        let is_gen = kind == 0;
+        let comp = if kind == 2 {
+            let mut c = tr_comp.clone();
+            let clip = c.clip_mut(0, 1).unwrap();
+            clip.transition = clip.transition.with_shader(id).with_length(openvj_core::Span::Seconds(2.0));
+            c.trigger(0, 1, 0.5);
+            c
+        } else if is_gen {
             let mut c = Composition::new(32, 32, 1, 1);
             c.set_clip(0, 0, ClipSource::isf(id));
             c.trigger(0, 0, 0.0);
@@ -1594,7 +1611,7 @@ fn bundled_shaders_render() {
     }
     set_library(openvj_core::EffectLibrary::builtin());
     assert!(failed.is_empty(), "{failed:#?}");
-    eprintln!("{} generators and {} effects rendered", gens.len(), fxs.len());
+    eprintln!("{} generators, {} effects and {} transitions rendered", gens.len(), fxs.len(), transitions.len());
 }
 
 #[test]
@@ -1735,4 +1752,81 @@ fn a_half_resolution_generator_is_drawn_small_and_fills_the_layer() {
         assert!((a[c] - b[c]).abs() < 12.0, "full {a:?}, half {b:?}");
     }
     assert_ne!(full, half);
+}
+
+/// A library with one gl-transitions file: a wipe from the left, with a colour setting.
+#[cfg(test)]
+fn wipe_library() -> openvj_core::EffectLibrary {
+    use openvj_core::{EffectLibrary, EffectType, isf::EffectDef};
+    let src = "// Author: test\nuniform vec3 tint; // = vec3(1.0)\n\
+        vec4 transition(vec2 uv) {\n\
+        \x20 return uv.x < progress ? getToColor(uv) * vec4(tint, 1.0) : getFromColor(uv);\n}\n";
+    let def = EffectDef::parse(src, "TestWipe").unwrap();
+    assert!(def.is_transition());
+    check_effect(&def).expect("compiles");
+    EffectLibrary::with(Vec::new(), Vec::new()).with_transitions(vec![std::sync::Arc::new(EffectType::new(def, None))])
+}
+
+#[test]
+fn shader_transition_mixes_the_two_clips() {
+    use openvj_core::{Span, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut e) = engine(32, 32) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    set_library(wipe_library());
+    let mut comp = Composition::new(32, 32, 1, 3);
+    let red = comp.set_clip(0, 0, ClipSource::Image { path: "r.png".into() }).unwrap();
+    let blue = comp.set_clip(0, 1, ClipSource::Image { path: "b.png".into() }).unwrap();
+    e.set_media_frame(red, 1, 1, &[255, 0, 0, 255]);
+    e.set_media_frame(blue, 1, 1, &[0, 0, 255, 255]);
+    let clip = comp.clip_mut(0, 1).unwrap();
+    clip.transition = clip.transition.with_shader("glt-TestWipe").with_length(Span::Seconds(2.0));
+    assert_eq!(clip.transition.shader().map(|fx| fx.params.len()), Some(5), "progress and the tint's four channels");
+    comp.trigger(0, 0, 0.0);
+    comp.tick(1.0, 2.0);
+    comp.trigger(0, 1, 1.0);
+
+    // A quarter of the way: the left quarter is the incoming clip, the rest the outgoing one.
+    e.render(&comp, 1.5, &inputs(1.5), None);
+    let px = e.read_target(e.output());
+    let (left, right) = (mean_cols(&px, 32, 0, 6), mean_cols(&px, 32, 10, 32));
+    assert!(left[2] > 250.0 && left[0] < 2.0, "incoming on the left: {left:?}");
+    assert!(right[0] > 250.0 && right[2] < 2.0, "outgoing on the right: {right:?}");
+
+    // Its settings reach the shader: a tint without blue blacks out the incoming side.
+    let fx = comp.clip_mut(0, 1).unwrap().transition.shader_mut().unwrap();
+    fx.param_mut("glt_tint.b").unwrap().value = 0.0;
+    e.render(&comp, 2.0, &inputs(2.0), None);
+    let px = e.read_target(e.output());
+    let (left, right) = (mean_cols(&px, 32, 0, 14), mean_cols(&px, 32, 18, 32));
+    assert!(left[2] < 2.0 && left[0] < 2.0, "tinted incoming: {left:?}");
+    assert!(right[0] > 250.0, "outgoing on the right: {right:?}");
+
+    // Done: only the incoming clip, untouched by the transition.
+    comp.tick(3.5, 7.0);
+    e.render(&comp, 3.5, &inputs(3.5), None);
+    let m = mean(&e.read_target(e.output()));
+    assert!(m[2] > 250.0 && m[0] < 2.0, "only the incoming clip: {m:?}");
+
+    // On an empty layer the clip transitions in from a transparent picture.
+    let mut comp2 = comp.clone();
+    comp2.clear_layer(0, 4.0);
+    comp2.tick(4.0, 8.0);
+    comp2.trigger(0, 1, 4.0);
+    e.render(&comp2, 5.0, &inputs(5.0), None);
+    let px = e.read_target(e.output());
+    let (left, right) = (mean_cols(&px, 32, 0, 14), mean_cols(&px, 32, 18, 32));
+    assert!(left[0] < 2.0 && right.iter().all(|c| *c < 2.0), "nothing on the right yet: {left:?} {right:?}");
+
+    // Without its file the transition is a crossfade of the same length.
+    set_library(openvj_core::EffectLibrary::builtin());
+    let mut comp3 = comp.clone();
+    comp3.trigger(0, 0, 6.0);
+    comp3.tick(6.5, 13.0);
+    comp3.trigger(0, 1, 7.0);
+    e.render(&comp3, 8.0, &inputs(8.0), None);
+    let m = mean(&e.read_target(e.output()));
+    assert!((m[0] - 127.5).abs() < 4.0 && (m[2] - 127.5).abs() < 4.0, "half and half: {m:?}");
 }

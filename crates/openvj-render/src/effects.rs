@@ -67,7 +67,7 @@ impl Visual for IsfVisual {
     /// Records the file's passes. The last one draws straight into `io.dst` when given, else
     /// into the file's own buffer or a leased picture.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { src, dst, time, inputs, .. } = *io;
+        let VisualIo { src, dst, time, inputs, pictures, .. } = *io;
         let fx = io.fx()?;
         let ty = fx.ty()?;
         let compiled = cx.assets.compiled(cx.gpu, &ty)?;
@@ -105,6 +105,9 @@ impl Visual for IsfVisual {
             if !v.is_empty() {
                 values.set(&input.name, &v);
             }
+        }
+        if let Some(progress) = io.progress {
+            values.set(openvj_core::gl_transition::PROGRESS, &[progress.clamp(0.0, 1.0)]);
         }
         let bands = inputs.bands;
         let sig = &inputs.band_signals;
@@ -191,11 +194,17 @@ impl Visual for IsfVisual {
                         cx.shadertoy_audio.clone()
                     } else if name == isf::BLANK {
                         cx.gpu.blank.view.clone()
+                    } else if let Some((_, t)) = pictures.iter().find(|(n, _)| n == name) {
+                        t.view.clone()
                     } else if let Some((_, v)) = imported.iter().find(|(n, _)| n == name) {
                         v.clone()
-                    } else {
-                        let buf = state.buffers.get(name)?;
+                    } else if let Some(buf) = state.buffers.get(name) {
                         buf.pair[buf.latest].view.clone()
+                    } else if ty.def.extra_images().any(|i| &i.name == name) {
+                        // An image input nobody handed a picture for.
+                        cx.gpu.blank.view.clone()
+                    } else {
+                        return None;
                     };
                     Some((*binding, view))
                 })

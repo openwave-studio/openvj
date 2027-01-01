@@ -7,31 +7,40 @@ runtime as data files.
 
 Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 
-## Included (196 files)
+## Included (261 files)
 
 | File | Credit |
 | --- | --- |
+| Angular.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/angular.glsl |
 | Apply Alpha.fs | by VIDVOX |
 | ASCII Art.fs | by VIDVOX (Ported from https://www.shadertoy.com/view/lssGDj) |
 | Auto Color Tone.fs | by VIDVOX |
 | Bad TV.fs | by VIDVOX |
 | Basic Shape.fs | by VIDVOX |
 | Bordered Box.fs | VIDVOX |
+| Bounce.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Bounce.glsl |
+| Bow Tie Horizontal.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/BowTieHorizontal.glsl |
+| Bow Tie Vertical.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/BowTieVertical.glsl |
 | Boxinator.fs | by mojovideotech |
 | Brick Pattern.fs | patriciogv |
 | Bright.fs | by zoidberg |
 | Broken LCD.fs | VIDVOX |
 | Bump Distortion.fs | by carter rosenberg |
+| Burn.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/burn.glsl |
+| Butterfly Wave Scrawler.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/ButterflyWaveScrawler.glsl |
 | Channel Slide.fs | by zoidberg |
 | Checkerboard.fs | by VIDVOX |
 | Chroma Desaturation Mask.fs | by VIDVOX |
 | Chroma Mask.fs | by VIDVOX |
 | Chroma Zoom.fs | by toneburst |
 | Chromatic Aberration.fs | by VIDVOX |
+| Circle Crop.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/CircleCrop.glsl |
+| Circle Open.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/circleopen.glsl |
 | Circle Splash Distortion.fs | by VIDVOX |
 | Circle Trails.fs | Vidvox |
 | Circle Warp.fs | VIDVOX |
 | Circle Wrap Distortion.fs | VIDVOX |
+| Circle.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/circle.glsl |
 | Circular Feedback Mask.fs | VIDVOX |
 | CMYK Halftone-Lookaround.fs | by zoidberg |
 | CMYK Halftone.fs | by zoidberg |
@@ -43,17 +52,24 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Color Levels.fs | by VIDVOX |
 | Color Monochrome.fs | by zoidberg |
 | Color Organ Polyphonic.fs | VIDVOX |
+| Color Phase.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/colorphase.glsl |
 | Color Posterize.fs | by zoidberg |
 | Color Replacement.fs | by VIDVOX |
 | Color Scales.fs | VIDVOX |
 | Color Schemes.fs | by VIDVOX |
 | Color Test Grid.fs | VIDVOX |
+| Colour Distance.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/ColourDistance.glsl |
 | Comet Tails.fs | VIDVOX |
 | ConstantAlpha.fs | VIDVOX |
 | Convergence.fs | by VIDVOX |
 | Corner Color Tint.fs | VIDVOX |
 | Corner Colors.fs | VIDVOX |
+| Crazy Parametric Fun.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/CrazyParametricFun.glsl |
 | Crop and Feather.fs | ProjectileObjects modifed, based on VIDVOX crop |
+| Crosshatch.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/crosshatch.glsl |
+| Crosswarp.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/crosswarp.glsl |
+| CrossZoom.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/CrossZoom.glsl |
+| cube.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/cube.glsl |
 | Cubic Warp.fs | by carter rosenberg |
 | Cursor Overlay.fs | VIDVOX |
 | Cursor.fs | VIDVOX |
@@ -63,11 +79,18 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Digital Clock.fs | VIDVOX |
 | Dilate-Fast.fs | by VIDVOX |
 | Dilate.fs | by VIDVOX |
+| Directional Warp.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/directionalwarp.glsl |
+| Directional Wipe.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/directionalwipe.glsl |
+| Directional.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Directional.glsl |
 | Dirty Lens.fs | Inigo Quilez ported by @colin_movecraft and VIDVOX |
 | Dither-Bayer.fs | Hugh Kennedy, adapted by David Lublin |
 | Doodler Overlay.fs | VIDVOX |
 | Doodler.fs | VIDVOX |
+| Doom Screen Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/DoomScreenTransition.glsl |
+| Doorway.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/doorway.glsl |
 | Double Vision.fs | by VIDVOX |
+| Dreamy Zoom.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/DreamyZoom.glsl |
+| Dreamy.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Dreamy.glsl |
 | Dual Side Scroller And Flip.fs | Inspired by Side Scroller and Flip by BrianChasalow |
 | Duotone.fs | by zoidberg |
 | Echo Trace.fs | by VIDVOX |
@@ -76,34 +99,48 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Erode.fs | by VIDVOX |
 | Etch-a-Sketch.fs | VIDVOX |
 | Exposure Adjust.fs | by carter rosenberg |
+| Fade Color.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/fadecolor.glsl |
+| Fade Gray Scale.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/fadegrayscale.glsl |
+| Fade.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/fade.glsl |
 | False Color.fs | by zoidberg |
+| Film Burn.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/FilmBurn.glsl |
 | Flip H.fs | by VIDVOX |
 | Flip V.fs | by VIDVOX |
 | Flipbook.fs | VIDVOX |
+| Fly Eye.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/flyeye.glsl |
 | Freeze Frame.fs | by VIDVOX |
 | Frosted Glass.fs | geeks3d |
 | Gamma Correction.fs | by zoidberg |
 | Ghosting.fs | by VIDVOX |
+| Glitch Displace.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/GlitchDisplace.glsl |
+| Glitch Memories.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/GlitchMemories.glsl |
 | God Rays.fs | by VIDVOX |
 | Graph Paper.fs | VIDVOX |
+| Grid Flip.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/GridFlip.glsl |
 | Grid Warp.fs | by VIDVOX |
 | Hatch Blur.fs | by VIDVOX |
+| Heart Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/heart.glsl |
 | Heart.fs | by VIDVOX |
+| Hexagonalize.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/hexagonalize.glsl |
 | Highlighter Overlay.fs | VIDVOX |
 | HorizVertHold.fs | by zoidberg |
 | HSVtoRGB.fs | by zoidberg |
 | Hyperspace.fs | VIDVOX |
 | Interlace Mirror.fs | by Carter Rosenberg |
 | Interlace.fs | by Carter Rosenberg |
+| Inverted Page Curl.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/InvertedPageCurl.glsl |
 | JPEG Block Corruption.fs | by VIDVOX |
 | Kaleidoscope Tile.fs | by VIDVOX |
+| Kaleidoscope Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/kaleidoscope.glsl |
 | Kaleidoscope.fs | by VIDVOX |
 | Key Frame Artifacts.fs | by zoidberg |
 | Layer Position.fs | Vidvox |
 | LGG.fs | VIDVOX |
+| Linear Blur.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/LinearBlur.glsl |
 | Linear Gradient.fs | by Carter Rosenberg |
 | Lines.fs | by VIDVOX |
 | Long Exposure.fs | VIDVOX |
+| Luminance Melt.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/luminance_melt.glsl |
 | Luminance Posterize.fs | by zoidberg |
 | Maximum Component.fs | by zoidberg |
 | Median.fs | VIDVOX |
@@ -111,12 +148,15 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Micro Buffer.fs | by VIDVOX |
 | Minimum Component.fs | by zoidberg |
 | Mirror.fs | by VIDVOX |
+| Morph.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/morph.glsl |
+| Mosaic.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Mosaic.glsl |
 | Motion Heat Map.fs | by VIDVOX |
 | Motion Mask.fs | by VIDVOX |
 | Multi Hue Shift.fs | VIDVOX |
 | Multi-Pixellate.fs | by VIDVOX |
 | MultiFrame 2x2.fs | by VIDVOX |
 | MultiFrame 3x3.fs | by VIDVOX |
+| Multiply Blend.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/multiply_blend.glsl |
 | Night Vision.fs | by VIDVOX |
 | Noise Adapt.fs | by VIDVOX |
 | Noise Displace.fs | VIDVOX |
@@ -124,8 +164,12 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Noise.fs | by VIDVOX |
 | Optical Flow Generator.fs | by VIDVOX / v002 / Andrew Benson |
 | Pattern Glitch.fs | VIDVOX |
+| Perlin Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/perlin.glsl |
+| Pinwheel.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/pinwheel.glsl |
 | Pixel Shifter.fs | by VIDVOX |
 | Pixellate.fs | by VIDVOX |
+| Polar Function.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/polar_function.glsl |
+| Polka Dots Curtain.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/PolkaDotsCurtain.glsl |
 | Poly Glitch.fs | by VIDVOX |
 | Poly Star.fs | Vidvox |
 | Posterize.fs | VIDVOX |
@@ -133,6 +177,7 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Quad Mask.fs | Vidvox |
 | Quad Tile.fs | by VIDVOX |
 | Radial Gradient.fs | by Carter Rosenberg |
+| Radial.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Radial.glsl |
 | Random Characters.fs | VIDVOX |
 | Random Checkerboard.fs | VIDVOX |
 | Random Freeze.fs | VIDVOX |
@@ -140,6 +185,7 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Random Shape Blast.fs | VIDVOX |
 | Random Shape.fs | by VIDVOX |
 | Random Squares Mask.fs | by VIDVOX |
+| Random Squares.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/randomsquares.glsl |
 | Random Stripes.fs | VIDVOX |
 | Replicate Random.fs | Vidvox |
 | Replicate.fs | Vidvox |
@@ -151,7 +197,9 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | RGBA Swap.fs | by VIDVOX |
 | RGBtoHSV.fs | by zoidberg |
 | Ridgelines.fs | by VIDVOX (simplex by Ashima Arts / Stefan Gustavson) |
+| Ripple Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/ripple.glsl |
 | Ripples.fs | by carter rosenberg |
+| Rotate Scale Fade.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/rotate_scale_fade.glsl |
 | Sepia Tone.fs | by VIDVOX |
 | Set Alpha.fs | VIDVOX |
 | Shake.fs | by VIDVOX |
@@ -160,6 +208,7 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Shockwave.fs | by VIDVOX |
 | Show Alpha.fs | VIDVOX |
 | Side Scroller And Flip.fs | BrianChasalow |
+| Simple Zoom Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/SimpleZoom.glsl |
 | Simplex Noise.fs | by VIDVOX (simplex by Ashima Arts / Stefan Gustavson) |
 | Sine Warp Gradient.fs | by VIDVOX |
 | Sine Warp Tile.fs | by VIDVOX |
@@ -172,10 +221,15 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Solid Color.fs | by Carter Rosenberg |
 | Sphere Map.fs | VIDVOX |
 | Spiral.fs | by VIDVOX |
+| Squares Wire.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/squareswire.glsl |
+| Squeeze.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/squeeze.glsl |
 | Star.fs | by VIDVOX |
+| Stereo Viewer.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/StereoViewer.glsl |
 | Stripes.fs | VIDVOX |
 | Strobe.fs | by VIDVOX |
 | Stylize Glitch.fs | VIDVOX |
+| Swap Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/swap.glsl |
+| Swirl.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Swirl.glsl |
 | Time Glitch RGB.fs | by VIDVOX |
 | Tiny Date Time Overlay.fs | VIDVOX |
 | Toon.fs | by VIDVOX |
@@ -187,7 +241,9 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Trio Tone.fs | by VIDVOX |
 | Triple Rotate.fs | by VIDVOX |
 | Truchet Tile.fs | pjkarlik |
+| TV Static.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/TVStatic.glsl |
 | Twirl.fs | by VIDVOX |
+| Undulating Burn Out.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/undulatingBurnOut.glsl |
 | v002 Bleach Bypass.fs | by v002 |
 | v002 Crosshatch.fs | by v002 |
 | v002 Technicolor.fs | by v002 |
@@ -201,49 +257,36 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Video Snake.fs | by VIDVOX |
 | VU Meter.fs | VIDVOX |
 | VVMotionBlur 3.0.fs | by zoidberg |
+| Water Drop.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/WaterDrop.glsl |
 | White Point Adjust.fs | by zoidberg |
+| Wind.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/wind.glsl |
+| Window Blinds.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/windowblinds.glsl |
+| Window Slice.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/windowslice.glsl |
+| Wipe Down.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/wipeDown.glsl |
+| Wipe Left.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/wipeLeft.glsl |
+| Wipe Right.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/wipeRight.glsl |
+| Wipe Up.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/wipeUp.glsl |
 | Worley Cells.fs | by VIDVOX |
 | XYZoom.fs | by VIDVOX |
 | Y-C Time Blur.fs | VIDVOX |
+| Zoom In Circles.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/ZoomInCircles.glsl |
 | Zoom.fs | by VIDVOX |
 | Zooming Feedback.fs | Vidvox |
 
-## Left out: don't load in openVJ yet (131 files)
+## Left out: don't load in openVJ yet (66 files)
 
 - `3d Rotate.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Angular.fs`: image input "startImage" isn't supported yet
 - `Audio Waveform Shape.fs`: input 1: audioWave: input type "audio" isn't supported
 - `Auto Colors Histogram.fs`: image input "sourceHistogram" isn't supported yet
 - `Auto Levels.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Bloom.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Bounce.fs`: image input "startImage" isn't supported yet
-- `Bow Tie Horizontal.fs`: image input "startImage" isn't supported yet
-- `Bow Tie Vertical.fs`: image input "startImage" isn't supported yet
-- `Burn.fs`: image input "startImage" isn't supported yet
-- `Butterfly Wave Scrawler.fs`: image input "startImage" isn't supported yet
-- `Circle Crop.fs`: image input "startImage" isn't supported yet
-- `Circle Open.fs`: image input "startImage" isn't supported yet
-- `Circle.fs`: image input "startImage" isn't supported yet
 - `Circular Screen.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `City Lights.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Color Blowout.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Color Phase.fs`: image input "startImage" isn't supported yet
 - `Color Relookup.fs`: image input "lookupImage" isn't supported yet
-- `Colour Distance.fs`: image input "startImage" isn't supported yet
-- `Crazy Parametric Fun.fs`: image input "startImage" isn't supported yet
-- `CrossZoom.fs`: image input "startImage" isn't supported yet
-- `Crosshatch.fs`: image input "startImage" isn't supported yet
-- `Crosswarp.fs`: image input "startImage" isn't supported yet
-- `Directional Warp.fs`: image input "startImage" isn't supported yet
-- `Directional Wipe.fs`: image input "startImage" isn't supported yet
-- `Directional.fs`: image input "startImage" isn't supported yet
 - `Displace.fs`: image input "displaceImage" isn't supported yet
-- `Displacement.fs`: image input "startImage" isn't supported yet
-- `Doom Screen Transition.fs`: image input "startImage" isn't supported yet
-- `Doorway.fs`: image input "startImage" isn't supported yet
+- `Displacement.fs`: image input "displacementMap" isn't supported yet
 - `Dot Screen.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Dreamy Zoom.fs`: image input "startImage" isn't supported yet
-- `Dreamy.fs`: image input "startImage" isn't supported yet
 - `Duotone From Histogram.fs`: image input "sourceHistogram" isn't supported yet
 - `Edge Blur.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Edge Distort.fs`: custom vertex shaders (.vs files) aren't supported yet
@@ -253,90 +296,47 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 - `FFT Color Lines.fs`: input 1: fftImage: input type "audioFFT" isn't supported
 - `FFT Filled Waveform.fs`: input 1: fftImage: input type "audioFFT" isn't supported
 - `FFT Spectrogram.fs`: input 1: fftImage: input type "audioFFT" isn't supported
-- `Fade Color.fs`: image input "startImage" isn't supported yet
-- `Fade Gray Scale.fs`: image input "startImage" isn't supported yet
-- `Fade.fs`: image input "startImage" isn't supported yet
 - `Fast Blur.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `FastMosh.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Film Burn.fs`: image input "startImage" isn't supported yet
-- `Fly Eye.fs`: image input "startImage" isn't supported yet
-- `Glitch Displace.fs`: image input "startImage" isn't supported yet
-- `Glitch Memories.fs`: image input "startImage" isn't supported yet
 - `Glitch Shifter.fs`: image input "altImage" isn't supported yet
 - `Gloom.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Glow-Fast.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Glow.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Grid Flip.fs`: image input "startImage" isn't supported yet
-- `Heart Transition.fs`: image input "startImage" isn't supported yet
-- `Hexagonalize.fs`: image input "startImage" isn't supported yet
 - `Histogram Viewer.fs`: image input "histogramImage" isn't supported yet
-- `Inverted Page Curl.fs`: image input "startImage" isn't supported yet
-- `Kaleidoscope Transition.fs`: image input "startImage" isn't supported yet
 - `Layer Mask.fs`: image input "maskImage" isn't supported yet
 - `Lens Flare.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Life.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Line Group.fs`: error: Function [4] 'nearestNodeIndex' is invalid
 - `Line Screen.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Linear Blur.fs`: image input "startImage" isn't supported yet
-- `Luma Transition.fs`: image input "startImage" isn't supported yet
-- `Luminance Melt.fs`: image input "startImage" isn't supported yet
+- `Luma Transition.fs`: image input "luma" isn't supported yet
 - `Micro Buffer RGB.fs`: image input "inputDelayImage" isn't supported yet
 - `Mirror Edge.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Morph.fs`: image input "startImage" isn't supported yet
-- `Mosaic.fs`: image input "startImage" isn't supported yet
 - `Multi Gradient.fs`: image input "lookupImage" isn't supported yet
 - `Multi Pass Gaussian Blur.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Multiply Blend.fs`: image input "startImage" isn't supported yet
 - `Neon.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Optical Flow Distort.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Perlin Transition.fs`: image input "startImage" isn't supported yet
-- `Pinwheel.fs`: image input "startImage" isn't supported yet
-- `Pixelize.fs`: image input "startImage" isn't supported yet
-- `Polar Function.fs`: image input "startImage" isn't supported yet
-- `Polka Dots Curtain.fs`: image input "startImage" isn't supported yet
+- `Pixelize.fs`: error: Handle 0 of naga::ir::LocalVariable is either not present, or inaccessible yet
 - `RE RGB Gradient Generator.fs`: image input "lookupImage" isn't supported yet
 - `RGB Invert.fs`: error: Expected identifier, found LeftParen
 - `RGB Strobe.fs`: error: Expected identifier, found LeftParen
 - `Radial Replicate.fs`: error: Unknown variable: _inputImage_imgRect
 - `Radial Spectrogram.fs`: input 1: audioFFT: input type "audioFFT" isn't supported
-- `Radial.fs`: image input "startImage" isn't supported yet
-- `Random Squares.fs`: image input "startImage" isn't supported yet
-- `Ripple Transition.fs`: image input "startImage" isn't supported yet
-- `Rotate Scale Fade.fs`: image input "startImage" isn't supported yet
 - `Rotate.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Saturation Bleed.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Shape Morph Feedback Mask.fs`: error: Function [9] 'shapeForType' is invalid
 - `Shape Morph Wrap.fs`: error: Function [12] 'shapeForType' is invalid
 - `Sharpen Luminance.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Sharpen RGB.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Simple Zoom Transition.fs`: image input "startImage" isn't supported yet
 - `Sketch.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Smudged Lens.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Soft Blur.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Sorting Smear.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Squares Wire.fs`: image input "startImage" isn't supported yet
-- `Squeeze.fs`: image input "startImage" isn't supported yet
-- `Stereo Viewer.fs`: image input "startImage" isn't supported yet
-- `Swap Transition.fs`: image input "startImage" isn't supported yet
-- `Swirl.fs`: image input "startImage" isn't supported yet
-- `TV Static.fs`: image input "startImage" isn't supported yet
 - `Test Pattern Generator.fs`: input 8: audioFlow: input type "audioFFT" isn't supported
 - `Thermal Camera.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Trail Mask.fs`: image input "maskImage" isn't supported yet
-- `Undulating Burn Out.fs`: image input "startImage" isn't supported yet
 - `Unsharp Mask.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `Vertex Manipulator.fs`: custom vertex shaders (.vs files) aren't supported yet
-- `Water Drop.fs`: image input "startImage" isn't supported yet
 - `Waveform Displace.fs`: input 2: audio: input type "audio" isn't supported
-- `Wind.fs`: image input "startImage" isn't supported yet
-- `Window Blinds.fs`: image input "startImage" isn't supported yet
-- `Window Slice.fs`: image input "startImage" isn't supported yet
-- `Wipe Down.fs`: image input "startImage" isn't supported yet
-- `Wipe Left.fs`: image input "startImage" isn't supported yet
-- `Wipe Right.fs`: image input "startImage" isn't supported yet
-- `Wipe Up.fs`: image input "startImage" isn't supported yet
-- `Zoom In Circles.fs`: image input "startImage" isn't supported yet
-- `cube.fs`: image input "startImage" isn't supported yet
 - `v002 Dilate.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `v002 Erode.fs`: custom vertex shaders (.vs files) aren't supported yet
 - `v002 Glitch Analog.fs`: image input "inputDistortionImage" isn't supported yet

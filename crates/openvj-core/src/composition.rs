@@ -743,6 +743,8 @@ pub struct Fade {
     pub duration: f64,
     pub in_beats: bool,
     pub style: TransitionStyle,
+    /// The incoming clip's shader transition mixes the two clips (see [`LayerFrame::shader`]).
+    pub shader: bool,
 }
 
 impl Fade {
@@ -755,6 +757,7 @@ impl Fade {
             duration: secs,
             in_beats: false,
             style: TransitionStyle::Crossfade,
+            shader: false,
         }
     }
 
@@ -767,7 +770,7 @@ impl Fade {
 
 /// How a clip comes in when it is launched: with its layer's transition, or its own
 /// (Resolume 7.25's individual clip transitions).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipTransition {
     /// The layer's transition.
@@ -775,6 +778,12 @@ pub enum ClipTransition {
     Layer,
     Own {
         style: TransitionStyle,
+        length: Span,
+    },
+    /// A shader transition (a wipe, a cube turn…): a transition file that mixes the
+    /// outgoing and incoming clips, with its settings.
+    Shader {
+        visual: Box<Effect>,
         length: Span,
     },
 }
@@ -798,18 +807,44 @@ impl ClipTransition {
     /// The length a clip gets when it first picks a style with one.
     pub const DEFAULT_LENGTH: Span = Span::Seconds(2.0);
 
-    /// Index into [`Self::STYLE_NAMES`].
-    pub fn style_index(self) -> usize {
+    /// A shader transition of the kind `id` (an [`EffectType`](crate::EffectType) id) with
+    /// its default settings, keeping this transition's length.
+    pub fn with_shader(&self, id: &str) -> Self {
+        let length = self.length().unwrap_or(Self::DEFAULT_LENGTH);
         match self {
+            Self::Shader { visual, .. } if visual.kind == id => self.clone(),
+            _ => Self::Shader { visual: Box::new(Effect::new(id)), length },
+        }
+    }
+
+    /// The shader transition, if this is one.
+    pub fn shader(&self) -> Option<&Effect> {
+        match self {
+            Self::Shader { visual, .. } => Some(visual),
+            _ => None,
+        }
+    }
+
+    pub fn shader_mut(&mut self) -> Option<&mut Effect> {
+        match self {
+            Self::Shader { visual, .. } => Some(visual),
+            _ => None,
+        }
+    }
+
+    /// Index into [`Self::STYLE_NAMES`]; `None` for a shader transition.
+    pub fn style_index(&self) -> Option<usize> {
+        Some(match self {
+            Self::Shader { .. } => return None,
             Self::Layer => 0,
             Self::Own { style: TransitionStyle::Cut, .. } => 1,
             Self::Own { style: TransitionStyle::Crossfade, .. } => 2,
             Self::Own { style: TransitionStyle::FadeThroughBlack, .. } => 3,
-        }
+        })
     }
 
     /// The same transition with style `index` from [`Self::STYLE_NAMES`], keeping its length.
-    pub fn with_style(self, index: usize) -> Self {
+    pub fn with_style(&self, index: usize) -> Self {
         let length = self.length().unwrap_or(Self::DEFAULT_LENGTH);
         let style = match index {
             1 => TransitionStyle::Cut,
@@ -820,24 +855,29 @@ impl ClipTransition {
         Self::Own { style, length }
     }
 
-    pub fn length(self) -> Option<Span> {
+    pub fn length(&self) -> Option<Span> {
         match self {
             Self::Layer => None,
-            Self::Own { length, .. } => Some(length),
+            Self::Own { length, .. } | Self::Shader { length, .. } => Some(*length),
         }
     }
 
     /// The same transition with a new length (a clip on Layer stays on Layer).
-    pub fn with_length(self, length: Span) -> Self {
+    pub fn with_length(&self, length: Span) -> Self {
         match self {
             Self::Layer => Self::Layer,
-            Self::Own { style, .. } => Self::Own { style, length },
+            Self::Own { style, .. } => Self::Own { style: *style, length },
+            Self::Shader { visual, .. } => Self::Shader { visual: visual.clone(), length },
         }
     }
 
     /// Whether the Length picker means anything for this transition.
-    pub fn has_length(self) -> bool {
-        matches!(self, Self::Own { style, .. } if style != TransitionStyle::Cut)
+    pub fn has_length(&self) -> bool {
+        match self {
+            Self::Layer => false,
+            Self::Own { style, .. } => *style != TransitionStyle::Cut,
+            Self::Shader { .. } => true,
+        }
     }
 }
 
@@ -928,6 +968,9 @@ pub struct LayerFrame<'a> {
     /// Whether the two clips are mixed together (a crossfade) rather than each drawn on
     /// its own with its weight.
     pub crossfade: bool,
+    /// The shader transition that mixes the two clips, while the incoming clip's own
+    /// transition is one. `mix` is its progress. Without its file the clips crossfade.
+    pub shader: Option<&'a Effect>,
 }
 
 impl Layer {
@@ -986,17 +1029,23 @@ impl Layer {
     /// The transition `clip_id` comes in with: its own, or else the layer's crossfade.
     /// `None` is a cut.
     fn transition_into(&self, clip_id: ClipId, now: f64, beat: f64) -> Option<Fade> {
-        let own = self.clip_by_id(clip_id).map_or(ClipTransition::Layer, |c| c.transition);
+        let own = self.clip_by_id(clip_id).map(|c| &c.transition);
         let fade = match own {
-            ClipTransition::Layer => Fade::crossfade(self.active, now, beat, self.transition_secs as f64),
-            ClipTransition::Own { style: TransitionStyle::Cut, .. } => return None,
-            ClipTransition::Own { style, length } => {
+            None | Some(ClipTransition::Layer) => Fade::crossfade(self.active, now, beat, self.transition_secs as f64),
+            Some(ClipTransition::Own { style: TransitionStyle::Cut, .. }) => return None,
+            Some(own) => {
+                // A shader transition fades like a crossfade; `frame` hands its shader out.
+                let (style, length) = match own {
+                    ClipTransition::Own { style, length } => (*style, *length),
+                    _ => (TransitionStyle::Crossfade, own.length().unwrap_or(ClipTransition::DEFAULT_LENGTH)),
+                };
                 let (duration, in_beats) = match length {
                     Span::Bars(b) => (b as f64 * crate::playlist::BEATS_PER_BAR, true),
                     Span::Seconds(s) => (s as f64, false),
                     Span::Song => (0.0, false),
                 };
-                Fade { from: self.active, started_at: now, started_beat: beat, duration, in_beats, style }
+                let shader = own.shader().is_some();
+                Fade { from: self.active, started_at: now, started_beat: beat, duration, in_beats, style, shader }
             }
         };
         (fade.duration > 0.0).then_some(fade)
@@ -1089,7 +1138,9 @@ impl Layer {
             self.fade.and_then(|f| f.from).map_or(0.0, |p| p.started_beat),
         );
         let gains = (self.active.map_or(1.0, |p| p.gain), self.fade.and_then(|f| f.from).map_or(1.0, |p| p.gain));
-        Some(LayerFrame { incoming, outgoing, launch_beats, gains, mix, weights, crossfade })
+        let shader =
+            self.fade.filter(|f| f.shader).and(incoming).and_then(|(clip, _)| clip.transition.shader());
+        Some(LayerFrame { incoming, outgoing, launch_beats, gains, mix, weights, crossfade, shader })
     }
 }
 
@@ -2127,6 +2178,48 @@ mod tests {
         assert!((f.weights.0 - 0.5).abs() < 1e-6 && f.weights.1 == 0.0);
         let f = c.layers[0].frame(11.5, 0.0).unwrap();
         assert!(f.weights.0 == 0.0 && (f.weights.1 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shader_transition_fades_like_a_crossfade_and_hands_its_shader_out() {
+        let mut c = Composition::new(640, 360, 1, 2);
+        c.set_clip(0, 0, generator(GeneratorKind::Plasma));
+        c.set_clip(0, 1, generator(GeneratorKind::Rings));
+        c.layers[0].transition_secs = 1.0;
+        let clip = c.clip_mut(0, 1).unwrap();
+        clip.transition = ClipTransition::Layer.with_style(2).with_length(Span::Bars(1.0)).with_shader("glt-Cube");
+        assert_eq!(clip.transition.length(), Some(Span::Bars(1.0)), "the length carries over");
+        assert!(clip.transition.has_length() && clip.transition.style_index().is_none());
+        // Saved with its settings, and read back.
+        clip.transition.shader_mut().unwrap().params.insert("persp".into(), crate::Param::new(0.25));
+        let back: Clip = serde_json::from_str(&serde_json::to_string(&*clip).unwrap()).unwrap();
+        assert_eq!(back.transition, clip.transition);
+        assert_eq!(back.transition.shader().and_then(|fx| fx.param("persp")).map(|p| p.value), Some(0.25));
+
+        c.trigger(0, 0, 0.0);
+        c.tick(1.0, 2.0);
+        c.trigger(0, 1, 1.0);
+        // One bar is four beats: two beats in is halfway.
+        let f = c.layers[0].frame(1.5, 4.0).unwrap();
+        assert_eq!(f.shader.map(|fx| fx.kind.as_str()), Some("glt-Cube"));
+        assert!(f.crossfade && (f.mix - 0.5).abs() < 1e-6, "sound crossfades: {f:?}");
+        assert!(f.outgoing.is_some());
+        // Done: only the incoming clip, no shader.
+        c.tick(3.0, 8.0);
+        let f = c.layers[0].frame(3.0, 8.0).unwrap();
+        assert!(f.shader.is_none() && f.outgoing.is_none());
+        // Picking another transition mid-fade falls back to the crossfade for the rest of it.
+        c.trigger(0, 0, 4.0);
+        c.tick(6.0, 12.0);
+        c.trigger(0, 1, 6.0);
+        c.clip_mut(0, 1).unwrap().transition = ClipTransition::Layer;
+        let f = c.layers[0].frame(6.1, 13.0).unwrap();
+        assert!(f.shader.is_none() && f.crossfade);
+        // Clearing the layer uses the layer's transition, not the clip's shader.
+        c.tick(20.0, 40.0);
+        c.clip_mut(0, 1).unwrap().transition = ClipTransition::Layer.with_shader("glt-Cube");
+        c.clear_layer(0, 20.0);
+        assert!(c.layers[0].frame(20.5, 41.0).unwrap().shader.is_none());
     }
 
     #[test]

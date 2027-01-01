@@ -102,6 +102,11 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
         s += &format!("layout(set = 0, binding = {binding}) uniform texture2D {name};\n");
         binding += 1;
     }
+    // Pictures the caller hands in by name (a transition's start and end images).
+    for input in def.extra_images() {
+        s += &format!("layout(set = 0, binding = {binding}) uniform texture2D {};\n", input.name);
+        binding += 1;
+    }
     if uses_word(&def.glsl, REPEAT_SAMPLER) {
         s += &format!("layout(set = 0, binding = {binding}) uniform sampler {REPEAT_SAMPLER};\n");
         binding += 1;
