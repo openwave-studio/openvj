@@ -23,7 +23,7 @@ impl Engine {
         let needed = passes.len() as u64;
         if needed > self.uniform_slots {
             self.uniform_slots = needed.next_power_of_two();
-            self.uniform_buf = Self::create_uniform_buffer(&self.device, self.uniform_slots * UNIFORM_STRIDE);
+            self.uniform_buf = Self::create_uniform_buffer(&self.gpu.device, self.uniform_slots * UNIFORM_STRIDE);
         }
         let mut data = vec![0u8; (needed * UNIFORM_STRIDE) as usize];
         for (i, p) in passes.iter().enumerate() {
@@ -31,7 +31,7 @@ impl Engine {
             data[off..off + size_of::<Uniforms>()].copy_from_slice(bytemuck::bytes_of(&p.uniforms));
         }
         if !data.is_empty() {
-            self.queue.write_buffer(&self.uniform_buf, 0, &data);
+            self.gpu.queue.write_buffer(&self.uniform_buf, 0, &data);
         }
 
         // Effect uniform blocks, each at a 256-byte aligned offset.
@@ -48,14 +48,14 @@ impl Engine {
         }
         if fx_data.len() as u64 > self.fx_uniform_buf.size() {
             let size = (fx_data.len() as u64).next_power_of_two();
-            self.fx_uniform_buf = Self::create_uniform_buffer(&self.device, size);
+            self.fx_uniform_buf = Self::create_uniform_buffer(&self.gpu.device, size);
         }
         if !fx_data.is_empty() {
-            self.queue.write_buffer(&self.fx_uniform_buf, 0, &fx_data);
+            self.gpu.queue.write_buffer(&self.fx_uniform_buf, 0, &fx_data);
         }
 
         let mut encoder =
-            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("openvj frame") });
+            self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("openvj frame") });
         let mut fx_block = 0;
         for (i, p) in passes.into_iter().enumerate() {
             let draw = match p.draw {
@@ -81,7 +81,7 @@ impl Engine {
             match &draw {
                 Draw::Clear | Draw::Custom(_) => {}
                 Draw::Builtin(kind) => {
-                    let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    let bind_group = self.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
                         layout: &self.layout,
                         entries: &[
@@ -95,15 +95,15 @@ impl Engine {
                             },
                             wgpu::BindGroupEntry {
                                 binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                                resource: wgpu::BindingResource::Sampler(&self.gpu.sampler),
                             },
                             wgpu::BindGroupEntry {
                                 binding: 2,
-                                resource: wgpu::BindingResource::TextureView(p.a.as_ref().unwrap_or(&self.dummy)),
+                                resource: wgpu::BindingResource::TextureView(p.a.as_ref().unwrap_or(&self.gpu.dummy)),
                             },
                             wgpu::BindGroupEntry {
                                 binding: 3,
-                                resource: wgpu::BindingResource::TextureView(p.b.as_ref().unwrap_or(&self.dummy)),
+                                resource: wgpu::BindingResource::TextureView(p.b.as_ref().unwrap_or(&self.gpu.dummy)),
                             },
                         ],
                     });
@@ -125,20 +125,21 @@ impl Engine {
                         fx_block += 1;
                     }
                     for (binding, _) in &fx.textures {
-                        let view = textures.iter().find(|(b, _)| b == binding).map_or(&self.dummy, |(_, v)| v);
+                        let view = textures.iter().find(|(b, _)| b == binding).map_or(&self.gpu.dummy, |(_, v)| v);
                         entries.push(wgpu::BindGroupEntry {
                             binding: *binding,
                             resource: wgpu::BindingResource::TextureView(view),
                         });
                     }
                     for (binding, name) in &fx.samplers {
-                        let sampler = if name == isf::REPEAT_SAMPLER { &self.repeat_sampler } else { &self.sampler };
+                        let sampler =
+                            if name == isf::REPEAT_SAMPLER { &self.gpu.repeat_sampler } else { &self.gpu.sampler };
                         entries.push(wgpu::BindGroupEntry {
                             binding: *binding,
                             resource: wgpu::BindingResource::Sampler(sampler),
                         });
                     }
-                    let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    let bind_group = self.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
                         layout: &fx.layout,
                         entries: &entries,
@@ -149,8 +150,8 @@ impl Engine {
                 }
             }
         }
-        self.queue.submit([encoder.finish()]);
-        if let Some(Ok(xray)) = &mut self.xray {
+        self.gpu.queue.submit([encoder.finish()]);
+        if let Some(Ok(xray)) = &mut self.assets.xray {
             xray.end_frame();
         }
     }
@@ -161,13 +162,13 @@ impl Engine {
         assert!(matches!(target.format, LDR | SHARE), "only display targets can be read back");
         let (w, h) = (target.width, target.height);
         let padded = (w * 4).div_ceil(256) * 256;
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
             size: (padded * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             target.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -176,10 +177,10 @@ impl Engine {
             },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([encoder.finish()]);
+        self.gpu.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback buffer"));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll device");
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll device");
         let mapped = slice.get_mapped_range().expect("read mapped buffer");
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for row in mapped.chunks(padded as usize) {

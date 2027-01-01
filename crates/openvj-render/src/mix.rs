@@ -23,7 +23,7 @@ impl Engine {
         let full =
             full || self.milk.get(&clip.id).is_some_and(|m| m.full && now - m.last_full < milkdrop::FULL_HOLD_SECS);
         if self.milk.get(&clip.id).is_none_or(|m| !m.fits(size, full, rate)) {
-            match MilkClip::new(&self.device, &self.queue, size, full, rate) {
+            match MilkClip::new(&self.gpu.device, &self.gpu.queue, size, full, rate) {
                 Ok(m) => {
                     self.milk.insert(clip.id, m);
                 }
@@ -123,15 +123,15 @@ impl Engine {
             return;
         }
         let key = generator.uid ^ (slot << 56);
-        let blank = self.blank.clone();
+        let blank = self.gpu.blank.clone();
         // ISF pipelines draw in HDR; LDR targets (preview, thumbnails) get a same-size HDR
         // stand-in and a copy.
         let dst = if target.format == HDR {
             target.clone()
         } else {
-            self.pool.lease(&self.device, target.width, target.height, HDR)
+            self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
         };
-        match self.isf_passes(passes, generator, key, &blank, Some(&dst), time, inputs) {
+        match self.run_visual(passes, generator, key, &blank, Some(&dst), time, inputs) {
             Some(out) if out.id != target.id => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
             Some(_) => {}
             None => passes.push(Pass::clear(target, TRANSPARENT)),
@@ -158,7 +158,7 @@ impl Engine {
         let size = self.size();
         self.routes.retain(|input, t| wanted.contains(input) && (t.width, t.height) == size);
         for input in wanted {
-            let device = &self.device;
+            let device = &self.gpu.device;
             self.routes.entry(input).or_insert_with(|| Target::new(device, "layer router", size.0, size.1, HDR));
         }
     }
@@ -194,6 +194,32 @@ impl Engine {
         Pass::builtin(Some(Pipeline::Blend), target, TRANSPARENT, u, Some(a.view.clone()), Some(b.view.clone()))
     }
 
+    /// Records one frame of the visual `fx` names: the instance `key`, made on first use and
+    /// kept while it is used every frame. See [`visual::Visual::record`] for the result.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_visual(
+        &mut self,
+        passes: &mut Vec<Pass>,
+        fx: &Effect,
+        key: u64,
+        src: &Target,
+        dst: Option<&Target>,
+        time: f64,
+        inputs: &ModInputs,
+    ) -> Option<Target> {
+        self.fx_seen.insert(key);
+        let visual = self.instances.entry(key).or_insert_with(|| visual::make(fx));
+        let mut cx = visual::FrameCx {
+            gpu: &self.gpu,
+            assets: &mut self.assets,
+            pool: &mut self.pool,
+            passes,
+            spectrum: &self.spectrum_view,
+            shadertoy_audio: &self.shadertoy_audio_view,
+        };
+        visual.record(&mut cx, &visual::VisualIo { src, dst, fx, time, inputs, head: self.head_now })
+    }
+
     /// Runs `src` through the enabled effects of a chain and returns the target holding the
     /// result. Effects that are missing or don't compile pass their input through.
     ///
@@ -209,18 +235,13 @@ impl Engine {
         inputs: &ModInputs,
     ) -> Target {
         for fx in chain.iter().filter(|fx| fx.enabled) {
-            let out = if fx.kind == openvj_core::xray::XRAY_ID {
-                // Drawn natively; without a tracked head the picture passes through.
-                self.xray_pass(passes, fx, &src, inputs)
-            } else {
-                self.isf_passes(passes, fx, fx.uid, &src, None, now, inputs)
-            };
+            let out = self.run_visual(passes, fx, fx.uid, &src, None, now, inputs);
             let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
             let next = if mix >= 0.999 {
                 out
             } else {
-                let dst = self.pool.lease(&self.device, src.width, src.height, HDR);
+                let dst = self.pool.lease(&self.gpu.device, src.width, src.height, HDR);
                 passes.push(Self::blend_pass(&dst, &src, &out, MODE_MIX, mix));
                 self.pool.release(&out);
                 dst
@@ -282,7 +303,7 @@ impl Engine {
         let Some(m) = self.media.get(&ov.clip.id) else { return src };
         let (mode, crop, view, chroma, size) = (m.mode, m.crop, m.view.clone(), m.chroma.clone(), (m.width, m.height));
         let (w, h) = (t.comp[0].width, t.comp[0].height);
-        let target = &self.pool.lease(&self.device, w, h, HDR);
+        let target = &self.pool.lease(&self.gpu.device, w, h, HDR);
         let u = Uniforms {
             res: [target.width as f32, target.height as f32],
             uv_scale: ov.uv_scale(cover_scale(size.0, size.1, target.width, target.height), ov.scale.eval(inputs)),
@@ -295,7 +316,7 @@ impl Engine {
         if !ov.look.is_noop() {
             top = self.effect_chain(passes, top, std::slice::from_ref(&ov.look), now, inputs);
         }
-        let dst = self.pool.lease(&self.device, w, h, HDR);
+        let dst = self.pool.lease(&self.gpu.device, w, h, HDR);
         passes.push(Self::blend_pass(&dst, &src, &top, ov.blend.shader_id(), ov.amount.eval(inputs).clamp(0.0, 1.0)));
         self.pool.release(&top);
         self.pool.release(&src);
@@ -331,6 +352,14 @@ impl Engine {
         1 - cur
     }
 
+    /// Renders one frame.
+    ///
+    /// * `now`: composition clock in seconds (the same clock used to trigger clips).
+    /// * `inputs`: beat position and audio levels that drive modulated parameters.
+    /// * `preview`: a clip to render on its own into [`Engine::preview`].
+    ///
+    /// Every generator and live input clip in `comp` also refreshes its live thumbnail,
+    /// at most every [`THUMB_INTERVAL`] (and right away when one is new).
     pub fn render(&mut self, comp: &Composition, now: f64, inputs: &ModInputs, preview: Option<ClipId>) {
         // An auditioned library item takes the Preview from the selected clip.
         let preview = if self.audition.is_some() { None } else { preview };
@@ -483,7 +512,7 @@ impl Engine {
         }
         // Effects and generators that didn't run this frame lose their feedback buffers.
         let seen = std::mem::take(&mut self.fx_seen);
-        self.fx_state.retain(|uid, _| seen.contains(uid));
+        self.instances.retain(|uid, _| seen.contains(uid));
         // MilkDrop engines live as long as their clip plays a preset.
         let job = self.thumbnails.job_clip();
         let audition = self.audition.as_ref().map(|(c, _)| c.id);

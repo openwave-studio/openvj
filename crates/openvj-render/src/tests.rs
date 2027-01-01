@@ -1579,7 +1579,7 @@ fn bundled_shaders_render() {
             fx_comp.layers[0].effects = vec![Effect::new(id)];
             fx_comp.clone()
         };
-        let scope = e.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scope = e.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         for frame in 0..2 {
             let now = 1.0 + frame as f64 * 0.5;
             e.render(&comp, now, &inputs(now), None);

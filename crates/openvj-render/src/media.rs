@@ -10,7 +10,7 @@ impl Engine {
         width: u32,
         height: u32,
     ) -> wgpu::Texture {
-        self.device.create_texture(&wgpu::TextureDescriptor {
+        self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
@@ -30,7 +30,7 @@ impl Engine {
         width: u32,
         height: u32,
     ) {
-        self.queue.write_texture(
+        self.gpu.queue.write_texture(
             texture.as_image_copy(),
             data,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None },
@@ -62,7 +62,7 @@ impl Engine {
 
     /// True if the GPU samples BC (DXT / RGTC) textures, so [`Engine::set_media_bc`] works.
     pub fn supports_bc(&self) -> bool {
-        self.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        self.gpu.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
     }
 
     /// Uploads a block-compressed frame for a media clip. Requires [`Engine::supports_bc`].

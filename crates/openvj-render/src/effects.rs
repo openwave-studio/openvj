@@ -1,17 +1,13 @@
 //! ISF effects and generators: compiling them and recording their passes, and the audio textures they read.
 
 use super::*;
+use crate::visual::{FrameCx, Visual, VisualIo};
 
-impl Engine {
-    /// Why an effect type can't run (its GLSL didn't compile), once it has been tried.
-    pub fn effect_error(&self, kind: &str) -> Option<&str> {
-        self.compiled.get(kind)?.1.as_ref().err().map(String::as_str)
-    }
-
+impl Assets {
     /// The pipeline for an effect type, compiled on first use and again when its file changed.
-    pub(crate) fn compiled(&mut self, ty: &EffectType) -> Option<Arc<CompiledEffect>> {
+    pub fn compiled(&mut self, gpu: &Gpu, ty: &EffectType) -> Option<Arc<CompiledEffect>> {
         if self.compiled.get(ty.id()).is_none_or(|(v, _)| *v != ty.version) {
-            let result = isf::compile(&self.device, &self.shader, HDR, &ty.def).map(Arc::new);
+            let result = isf::compile(&gpu.device, &gpu.shader, HDR, &ty.def).map(Arc::new);
             if let Err(e) = &result {
                 eprintln!("effect {} failed to compile:\n{e}", ty.id());
             }
@@ -20,38 +16,74 @@ impl Engine {
         self.compiled[ty.id()].1.as_ref().ok().cloned()
     }
 
-    /// Records the passes of one ISF file run on `src` and returns the target holding its
-    /// output: `dst` when given (the last pass draws straight into it), else a picture leased
-    /// from the pool, which the caller releases.
-    /// `key` names the instance's feedback state. `None` when the file is missing or broken.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn isf_passes(
-        &mut self,
-        passes: &mut Vec<Pass>,
-        fx: &Effect,
-        key: u64,
-        src: &Target,
-        dst: Option<&Target>,
-        time: f64,
-        inputs: &ModInputs,
-    ) -> Option<Target> {
+    /// An image an ISF file imports, loaded on first use. A file that can't be read is
+    /// reported once, reads transparent, and is tried again next frame.
+    pub fn imported_view(&mut self, gpu: &Gpu, path: &Path) -> wgpu::TextureView {
+        if let Some(v) = self.imported.get(path) {
+            return v.clone();
+        }
+        let view = match image::open(path) {
+            Ok(img) => {
+                let img = img.to_rgba8();
+                let (w, h) = img.dimensions();
+                let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("isf imported image"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                gpu.queue.write_texture(
+                    texture.as_image_copy(),
+                    img.as_raw(),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+                texture.create_view(&Default::default())
+            }
+            Err(e) => {
+                // Not cached: the file may still be downloading. Report it once.
+                if self.missing_images.insert(path.to_owned()) {
+                    eprintln!("openVJ: can't load the image {}: {e}", path.display());
+                }
+                return gpu.blank.view.clone();
+            }
+        };
+        self.imported.insert(path.to_owned(), view.clone());
+        view
+    }
+}
+
+/// One use of an ISF file, as an effect or a generator: its feedback buffers and frame count.
+#[derive(Default)]
+pub(crate) struct IsfVisual {
+    state: FxState,
+}
+
+impl Visual for IsfVisual {
+    /// Records the file's passes. The last one draws straight into `io.dst` when given, else
+    /// into the file's own buffer or a leased picture.
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let VisualIo { src, dst, fx, time, inputs, .. } = *io;
         let ty = fx.ty()?;
-        let compiled = self.compiled(&ty)?;
+        let compiled = cx.assets.compiled(cx.gpu, &ty)?;
         let imported: Vec<(String, wgpu::TextureView)> = ty
             .def
             .imported
             .iter()
             .map(|(name, rel)| {
                 let view = match ty.path.as_deref().and_then(Path::parent) {
-                    Some(dir) => self.imported_view(&dir.join(rel)),
-                    None => self.blank.view.clone(),
+                    Some(dir) => cx.assets.imported_view(cx.gpu, &dir.join(rel)),
+                    None => cx.gpu.blank.view.clone(),
                 };
                 (name.clone(), view)
             })
             .collect();
-        self.fx_seen.insert(key);
         let (w, h) = dst.map_or((src.width, src.height), |d| (d.width, d.height));
-        let state = self.fx_state.entry(key).or_default();
+        let state = &mut self.state;
         if state.version != ty.version {
             // New instance or its file changed: start with fresh feedback buffers.
             *state = FxState { version: ty.version, ..Default::default() };
@@ -117,7 +149,7 @@ impl Engine {
             let (pw, ph) = (size(&pass.width, w), size(&pass.height, h));
             let target = match &pass.target {
                 Some(name) => {
-                    let device = &self.device;
+                    let device = &cx.gpu.device;
                     let buf = state.buffers.entry(name.clone()).or_insert_with(|| FxBuffer {
                         pair: [Target::new(device, name, pw, ph, HDR), Target::new(device, name, pw, ph, HDR)],
                         latest: 0,
@@ -132,7 +164,7 @@ impl Engine {
                 }
                 None => match dst {
                     Some(d) if i == last => d.clone(),
-                    _ => leased.get_or_insert_with(|| self.pool.lease(&self.device, w, h, HDR)).clone(),
+                    _ => leased.get_or_insert_with(|| cx.pool.lease(&cx.gpu.device, w, h, HDR)).clone(),
                 },
             };
             values.set("PASSINDEX", &[i as f32]);
@@ -153,11 +185,11 @@ impl Engine {
                     let view = if name == "inputImage" {
                         src.view.clone()
                     } else if name == isf::SPECTRUM {
-                        self.spectrum_view.clone()
+                        cx.spectrum.clone()
                     } else if name == isf::SHADERTOY_AUDIO {
-                        self.shadertoy_audio_view.clone()
+                        cx.shadertoy_audio.clone()
                     } else if name == isf::BLANK {
-                        self.blank.view.clone()
+                        cx.gpu.blank.view.clone()
                     } else if let Some((_, v)) = imported.iter().find(|(n, _)| n == name) {
                         v.clone()
                     } else {
@@ -167,7 +199,7 @@ impl Engine {
                     Some((*binding, view))
                 })
                 .collect();
-            passes.push(Pass {
+            cx.passes.push(Pass {
                 draw: Draw::Isf { fx: compiled.clone(), blocks, textures },
                 target: target.view.clone(),
                 format: target.format,
@@ -187,57 +219,16 @@ impl Engine {
             }
         }
         if let Some(t) = leased.filter(|t| t.id != out.id) {
-            self.pool.release(&t);
+            cx.pool.release(&t);
         }
         Some(out)
     }
+}
 
-    /// Renders one frame.
-    ///
-    /// * `now`: composition clock in seconds (the same clock used to trigger clips).
-    /// * `inputs`: beat position and audio levels that drive modulated parameters.
-    /// * `preview`: a clip to render on its own into [`Engine::preview`].
-    ///
-    /// Every generator and live input clip in `comp` also refreshes its live thumbnail,
-    /// at most every [`THUMB_INTERVAL`] (and right away when one is new).
-    /// An image an ISF file imports, loaded on first use. A file that can't be read is
-    /// reported once, reads transparent, and is tried again next frame.
-    pub(crate) fn imported_view(&mut self, path: &Path) -> wgpu::TextureView {
-        if let Some(v) = self.imported.get(path) {
-            return v.clone();
-        }
-        let view = match image::open(path) {
-            Ok(img) => {
-                let img = img.to_rgba8();
-                let (w, h) = img.dimensions();
-                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("isf imported image"),
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-                self.queue.write_texture(
-                    texture.as_image_copy(),
-                    img.as_raw(),
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
-                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                );
-                texture.create_view(&Default::default())
-            }
-            Err(e) => {
-                // Not cached: the file may still be downloading. Report it once.
-                if self.missing_images.insert(path.to_owned()) {
-                    eprintln!("openVJ: can't load the image {}: {e}", path.display());
-                }
-                return self.blank.view.clone();
-            }
-        };
-        self.imported.insert(path.to_owned(), view.clone());
-        view
+impl Engine {
+    /// Why an effect type can't run (its GLSL didn't compile), once it has been tried.
+    pub fn effect_error(&self, kind: &str) -> Option<&str> {
+        self.assets.compiled.get(kind)?.1.as_ref().err().map(String::as_str)
     }
 
     /// Uploads this frame's audio spectrum for ISF files: [`SPECTRUM_BINS`] texels laid out
@@ -251,7 +242,7 @@ impl Engine {
         for (t, b) in texels.iter_mut().zip(bins.unwrap_or_default()) {
             *t = b.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
         }
-        self.queue.write_texture(
+        self.gpu.queue.write_texture(
             self.spectrum.as_image_copy(),
             texels.as_flattened(),
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SPECTRUM_BINS * 4), rows_per_image: None },
@@ -259,7 +250,7 @@ impl Engine {
         );
         let (sw, sh) = isf::SHADERTOY_AUDIO_SIZE;
         let st = shadertoy_audio_texels(bins.unwrap_or_default());
-        self.queue.write_texture(
+        self.gpu.queue.write_texture(
             self.shadertoy_audio.as_image_copy(),
             st.as_flattened(),
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(sw * 4), rows_per_image: None },

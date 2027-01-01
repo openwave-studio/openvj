@@ -81,14 +81,14 @@ impl Engine {
     pub(super) fn show_pools(&mut self, pools: &ColourPools) {
         self.pool_strips.truncate(pools.pools.len());
         while self.pool_strips.len() < pools.pools.len() {
-            self.pool_strips.push(PoolStrip::new(&self.device));
+            self.pool_strips.push(PoolStrip::new(&self.gpu.device));
         }
         for (strip, pool) in self.pool_strips.iter_mut().zip(&pools.pools) {
             if strip.shown.as_ref() == Some(pool) {
                 continue;
             }
             let texels = pool.strip(STRIP as usize);
-            self.queue.write_texture(
+            self.gpu.queue.write_texture(
                 strip.texture.as_image_copy(),
                 bytemuck::cast_slice(&texels),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(STRIP * 4), rows_per_image: Some(1) },
@@ -120,17 +120,17 @@ impl Engine {
     ) {
         let frame = ShapesFrame::new(&generator.values(inputs), inputs);
         let size = (target.width, target.height);
-        let scratch = self.pool.lease(&self.device, size.0, size.1, HDR);
+        let scratch = self.pool.lease(&self.gpu.device, size.0, size.1, HDR);
         // Colours: a picture's pixels at each copy's place, or picks from a pool.
         let picture = match generator.links.get(LINK_PICTURE) {
-            Some(Link::File { path }) => Some(self.imported_view(path)),
+            Some(Link::File { path }) => Some(self.assets.imported_view(&self.gpu, path)),
             Some(Link::Router { input }) => self.routes.get(input).map(|r| r.view.clone()),
             _ => None,
         };
         let from_picture = picture.is_some();
         let colours = picture.or_else(|| self.pool_view(generator));
         let image = match generator.links.get(LINK_IMAGE) {
-            Some(Link::File { path }) if frame.shape == SHAPE_IMAGE => Some(self.imported_view(path)),
+            Some(Link::File { path }) if frame.shape == SHAPE_IMAGE => Some(self.assets.imported_view(&self.gpu, path)),
             _ => None,
         };
         if frame.shape == SHAPE_IMAGE && image.is_none() {

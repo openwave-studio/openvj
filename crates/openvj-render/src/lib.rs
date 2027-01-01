@@ -20,6 +20,7 @@ mod pool;
 mod recorder;
 mod shapes;
 mod thumbnails;
+mod visual;
 mod xray;
 
 use std::collections::{HashMap, HashSet};
@@ -227,6 +228,32 @@ enum Pipeline {
     Unpremultiply,
 }
 
+/// The device and the few GPU objects every kind of visual draws with.
+pub(crate) struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub sampler: wgpu::Sampler,
+    /// The same, repeating at the edges (ISF files that name `isf_sampler_repeat`).
+    pub repeat_sampler: wgpu::Sampler,
+    pub shader: wgpu::ShaderModule,
+    /// A transparent 1×1 texture: the `inputImage` of ISF generators.
+    pub blank: Target,
+    pub dummy: wgpu::TextureView,
+}
+
+/// What visuals of one kind share, loaded or compiled on first use.
+#[derive(Default)]
+pub(crate) struct Assets {
+    /// By effect id: the [`EffectType::version`] compiled and the result.
+    pub compiled: HashMap<String, (u64, Result<Arc<CompiledEffect>, String>)>,
+    /// Images ISF files import (`IMPORTED`), by file, loaded once.
+    pub imported: HashMap<PathBuf, wgpu::TextureView>,
+    /// Imported images that failed to load, reported once.
+    pub missing_images: HashSet<PathBuf>,
+    /// The X-Ray effect's meshes and pipelines, loaded on first use (or why they couldn't be).
+    pub xray: Option<Result<xray::Xray, String>>,
+}
+
 /// See [`Draw::Custom`].
 pub(crate) type CustomStep = Box<dyn FnOnce(&mut wgpu::CommandEncoder) + Send>;
 
@@ -333,34 +360,23 @@ struct FxState {
 }
 
 pub struct Engine {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    gpu: Gpu,
+    assets: Assets,
     layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
-    /// The same, repeating at the edges (ISF files that name `isf_sampler_repeat`).
-    repeat_sampler: wgpu::Sampler,
-    /// Images ISF files import (`IMPORTED`), by file, loaded once.
-    imported: HashMap<PathBuf, wgpu::TextureView>,
-    /// Imported images that failed to load, reported once.
-    missing_images: HashSet<PathBuf>,
-    shader: wgpu::ShaderModule,
     pipelines: HashMap<(Pipeline, wgpu::TextureFormat), wgpu::RenderPipeline>,
     uniform_buf: wgpu::Buffer,
     uniform_slots: u64,
     fx_uniform_buf: wgpu::Buffer,
-    dummy: wgpu::TextureView,
     targets: Targets,
     /// Scratch pictures for effect chains, overlays and stand-ins (see [`pool`]).
     pool: pool::Pool,
     thumbs: HashMap<ClipId, Target>,
     media: HashMap<ClipId, MediaTexture>,
-    /// By effect id: the [`EffectType::version`] compiled and the result.
-    compiled: HashMap<String, (u64, Result<Arc<CompiledEffect>, String>)>,
-    fx_state: HashMap<u64, FxState>,
+    /// Effects and ISF generators in use, by instance key: an effect's uid, mixed with
+    /// the slot it draws for when it is a clip's generator.
+    instances: HashMap<u64, Box<dyn visual::Visual>>,
     /// Effect instances that ran this frame.
     fx_seen: HashSet<u64>,
-    /// A transparent 1×1 texture: the `inputImage` of ISF generators.
-    blank: Target,
     /// The audio spectrum and waveform for ISF files, one texel per bin (see [`Engine::set_spectrum`]).
     spectrum: wgpu::Texture,
     spectrum_view: wgpu::TextureView,
@@ -386,8 +402,6 @@ pub struct Engine {
     last_passes: usize,
     /// Whether this frame's preview was already drawn from a clip on screen.
     previewed: bool,
-    /// The X-Ray effect's meshes and pipelines, loaded on first use (or why they couldn't be).
-    xray: Option<Result<xray::Xray, String>>,
     /// Where the tracked head is in each clip's picture (see [`Engine::set_head`]).
     heads: HashMap<ClipId, openvj_core::xray::HeadFit>,
     /// The head in the picture the effects being recorded work on, and how that picture
@@ -553,27 +567,19 @@ impl Engine {
         });
         let shadertoy_audio_view = shadertoy_audio.create_view(&Default::default());
         Self {
-            device,
-            queue,
+            gpu: Gpu { device, queue, sampler, repeat_sampler, shader, blank, dummy },
+            assets: Assets::default(),
             layout,
-            sampler,
-            repeat_sampler,
-            imported: HashMap::new(),
-            missing_images: HashSet::new(),
-            shader,
             pipelines,
             uniform_buf,
             uniform_slots,
             fx_uniform_buf,
-            dummy,
             targets,
             thumbs: HashMap::new(),
             media: HashMap::new(),
             pool: pool::Pool::default(),
-            compiled: HashMap::new(),
-            fx_state: HashMap::new(),
+            instances: HashMap::new(),
             fx_seen: HashSet::new(),
-            blank,
             spectrum,
             spectrum_view,
             spectrum_silent: false,
@@ -587,7 +593,6 @@ impl Engine {
             thumbs_at: None,
             last_passes: 0,
             previewed: false,
-            xray: None,
             heads: HashMap::new(),
             head_now: None,
             milk: HashMap::new(),
@@ -602,11 +607,11 @@ impl Engine {
     }
 
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        &self.gpu.device
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+        &self.gpu.queue
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -617,8 +622,8 @@ impl Engine {
     /// [`Engine::preview`] must be fetched again afterwards.
     pub fn resize(&mut self, width: u32, height: u32) {
         if (width, height) != self.size() {
-            self.targets = Targets::new(&self.device, width.max(16), height.max(16));
-            self.fx_state.clear();
+            self.targets = Targets::new(&self.gpu.device, width.max(16), height.max(16));
+            self.instances.clear();
             let wanted: Vec<Shared> = self.shared.keys().copied().collect();
             self.shared.clear();
             self.share(wanted);
@@ -633,7 +638,7 @@ impl Engine {
         self.shared.retain(|what, _| wanted.contains(what));
         let (w, h) = self.size();
         for what in wanted {
-            let device = &self.device;
+            let device = &self.gpu.device;
             self.shared.entry(what).or_insert_with(|| Target::new(device, "shared picture", w, h, SHARE));
         }
     }
@@ -653,7 +658,7 @@ impl Engine {
     /// Call after [`Engine::render`]. With `test_card`, slices show a grid instead of the output.
     pub fn map_output(&mut self, setup: &OutputSetup, test_card: bool) {
         let comp = self.targets.output.clone();
-        self.mapper.render(&self.device, &self.queue, &self.sampler, setup, &comp, test_card);
+        self.mapper.render(&self.gpu.device, &self.gpu.queue, &self.gpu.sampler, setup, &comp, test_card);
     }
 
     /// Screen `index` as last drawn by [`Engine::map_output`]. Its texture changes when the
@@ -685,7 +690,7 @@ impl Engine {
 
     /// Live thumbnail for a generator or live input clip, created on first use.
     pub fn thumb(&mut self, id: ClipId) -> &Target {
-        let device = &self.device;
+        let device = &self.gpu.device;
         self.thumbs.entry(id).or_insert_with(|| Target::new(device, "thumb", THUMB_SIZE.0, THUMB_SIZE.1, LDR))
     }
 
