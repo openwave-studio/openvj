@@ -20,7 +20,7 @@ use slint::winit_030::winit::keyboard::{Key, NamedKey};
 use slint::winit_030::winit::window::{Fullscreen, Window, WindowId};
 use slint::winit_030::{CustomApplicationHandler, EventResult};
 
-use crate::show::{WindowSink, WindowSurface};
+use crate::show::{Gate, WindowSink, WindowSurface};
 
 /// Two clicks this close together are a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -120,12 +120,13 @@ pub struct Handler {
     desk: Desk,
     gpu: (wgpu::Instance, wgpu::Adapter),
     sink: WindowSink,
+    gate: Gate,
     windows: Vec<Option<Real>>,
 }
 
 impl Handler {
-    pub fn new(desk: Desk, instance: wgpu::Instance, adapter: wgpu::Adapter, sink: WindowSink) -> Self {
-        Self { desk, gpu: (instance, adapter), sink, windows: Vec::new() }
+    pub fn new(desk: Desk, instance: wgpu::Instance, adapter: wgpu::Adapter, sink: WindowSink, gate: Gate) -> Self {
+        Self { desk, gpu: (instance, adapter), sink, gate, windows: Vec::new() }
     }
 
     fn create(&self, event_loop: &ActiveEventLoop, index: usize, wanted: &Wanted) -> Option<Real> {
@@ -227,7 +228,16 @@ impl Handler {
 }
 
 impl CustomApplicationHandler for Handler {
+    /// Slint makes its windows, and configures their surfaces, in the turn the event loop
+    /// starts with.
+    fn resumed(&mut self, _event_loop: &ActiveEventLoop) -> EventResult {
+        self.gate.hold();
+        EventResult::Propagate
+    }
+
     fn new_events(&mut self, event_loop: &ActiveEventLoop, _cause: StartCause) -> EventResult {
+        // Holds last for one turn: whatever Slint had to configure, it has done by now.
+        self.gate.release();
         self.reconcile(event_loop);
         EventResult::Propagate
     }
@@ -240,7 +250,13 @@ impl CustomApplicationHandler for Handler {
         _slint_window: Option<&slint::Window>,
         event: &WindowEvent,
     ) -> EventResult {
-        let Some(index) = self.index_of(window_id) else { return EventResult::Propagate };
+        let Some(index) = self.index_of(window_id) else {
+            // One of Slint's windows: it configures its surface when its size changes.
+            if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                self.gate.hold();
+            }
+            return EventResult::Propagate;
+        };
         match event {
             WindowEvent::Resized(size) => self.sink.resized(index, (size.width, size.height)),
             WindowEvent::CloseRequested => self.desk.0.borrow_mut().closed = true,

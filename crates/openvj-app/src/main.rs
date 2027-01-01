@@ -56,6 +56,20 @@ fn init_gpu() -> Result<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queu
         ..Default::default()
     }))
     .context("could not open the GPU device")?;
+    // wgpu stops the app on any GPU error nobody caught. One of them is expected now and then:
+    // configuring a window while the other thread uses the GPU fails, and is tried again (see
+    // `show::Gate`). And in a release build no GPU error is worth ending a show for: the frame
+    // it hit is lost and the next one goes on.
+    device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let text = error.to_string();
+        if cfg!(debug_assertions) && !text.contains("Surface::configure") {
+            panic!("wgpu error: {text}");
+        }
+        if LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+            eprintln!("openVJ: GPU error, carrying on: {text}");
+        }
+    }));
     Ok((instance, adapter, device, queue))
 }
 
@@ -140,7 +154,9 @@ fn main() -> Result<()> {
     let engine = show::SharedEngine::new(Engine::new(device.clone(), queue.clone(), comp.width, comp.height));
     let show = show::Show::start(engine.clone(), clock);
     let desk = output_window::Desk::default();
-    let output_windows = output_window::Handler::new(desk.clone(), instance.clone(), adapter.clone(), show.windows());
+    let output_windows =
+        output_window::Handler::new(desk.clone(), instance.clone(), adapter.clone(), show.windows(), show.gate());
+    let gate = show.gate();
 
     let selector = slint::BackendSelector::new().with_winit_custom_application_handler(output_windows);
     #[cfg(target_os = "macos")]
@@ -922,10 +938,16 @@ fn main() -> Result<()> {
     {
         app.borrow_mut().attach_mapping(&mw);
         let show_mapping = {
-            let (app, w, o, m) = (app.clone(), w.clone(), o.clone(), mw.as_weak());
+            let (app, w, o, m, gate) = (app.clone(), w.clone(), o.clone(), mw.as_weak(), gate.clone());
             move |show: bool| {
                 let Some(m) = m.upgrade() else { return };
-                let _ = if show { m.show() } else { m.hide() };
+                let _ = if show {
+                    // Slint configures the window's surface as it opens.
+                    gate.hold();
+                    m.show()
+                } else {
+                    m.hide()
+                };
                 with_app(&app, &w, &o, |a| a.mapping_shown(show));
             }
         };

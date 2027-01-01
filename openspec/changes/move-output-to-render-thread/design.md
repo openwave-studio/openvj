@@ -57,3 +57,14 @@ Readbacks (thumbnail copies, the Syphon fallback, mapping detection) must not wa
 ## Measuring
 
 The recorder (`perf.rs`) gets a second set of marks on the show thread: time between presented frames per output window, show work per frame, and late frames. Each stage is accepted when, on the maintainer's Mac with a projector or second display, a recording that includes opening a file dialog and reloading the library shows under 0.1% late output frames.
+
+### Configuring windows while the other thread uses the GPU
+
+wgpu's `Surface::configure` waits for the GPU to go idle and fails if another thread submits,
+takes a window's frame or presents meanwhile. The first Mac build of stage 1 crashed at start-up
+on exactly that: Slint configured the main window while the show thread rendered its first
+frame. `show::Gate` now keeps the two apart. The interface thread holds the show thread's frame
+back for one turn of the event loop whenever Slint is about to configure a window (start-up, a
+Slint window changing size, the mapping window opening). The show thread configures its own
+windows inside an error scope and tries again on the next frame. As a last line, the device's
+uncaptured-error handler logs in release builds instead of ending the app.

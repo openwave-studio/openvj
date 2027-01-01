@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use openvj_core::{ClipId, Composition, Effect, ModInputs, OutputSetup};
@@ -103,8 +103,93 @@ pub struct ShowTick {
     pub presented: u32,
 }
 
+/// Keeps the two threads from using the GPU in a way wgpu forbids.
+///
+/// wgpu's `Surface::configure` waits for the GPU to finish and fails if another thread hands
+/// it more work meanwhile. Slint configures its windows on the interface thread (when a window
+/// opens or changes size), and draws them wrongly after a failure, so the interface thread
+/// holds the show thread's GPU work back for those moments. The show thread guards its own
+/// configuring with an error scope and tries again.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<GateState>, Condvar)>);
+
+#[derive(Default)]
+struct GateState {
+    /// How many holds are open.
+    held: u32,
+    /// The show thread is inside a frame: it has taken its windows' frames, or is rendering
+    /// or presenting.
+    busy: bool,
+}
+
+/// The longest a hold waits for the show thread's frame under way, which can be as long as
+/// the display takes to want its next frame.
+const HOLD_PATIENCE: Duration = Duration::from_millis(500);
+/// The longest the show thread waits for holds to end. Past it the show goes on: a hold that
+/// never ends (a stuck interface) must not freeze the output.
+const SHOW_PATIENCE: Duration = Duration::from_secs(1);
+
+impl Gate {
+    fn state(&self) -> MutexGuard<'_, GateState> {
+        self.0.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Holds the show thread's GPU work back, once its frame under way is handed over, until
+    /// the event loop's next turn starts (the window code calls [`Gate::release`] there).
+    /// Slint opens and sizes its windows at the end of a turn, so call this just before
+    /// showing one.
+    pub fn hold(&self) {
+        let mut state = self.state();
+        state.held += 1;
+        let until = Instant::now() + HOLD_PATIENCE;
+        while state.busy {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self.0.1.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
+    /// Ends every hold.
+    pub fn release(&self) {
+        let mut state = self.state();
+        if state.held > 0 {
+            state.held = 0;
+            drop(state);
+            self.0.1.notify_all();
+        }
+    }
+
+    /// The show thread's side: waits out the holds, then marks its GPU work as under way until
+    /// the returned guard drops.
+    fn enter(&self) -> Busy<'_> {
+        let mut state = self.state();
+        let until = Instant::now() + SHOW_PATIENCE;
+        while state.held > 0 {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self.0.1.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        state.busy = true;
+        Busy(self)
+    }
+}
+
+struct Busy<'a>(&'a Gate);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.state().busy = false;
+        self.0.0.1.notify_all();
+    }
+}
+
 #[derive(Default)]
 struct Shared {
+    gate: Gate,
     rendered: AtomicU64,
     ticks: Mutex<Option<Vec<ShowTick>>>,
 }
@@ -144,6 +229,11 @@ impl Show {
     /// A way to hand window surfaces and sizes to the show thread from the window code.
     pub fn windows(&self) -> WindowSink {
         WindowSink(self.tx.clone())
+    }
+
+    /// The gate that holds the show thread's GPU work back while a Slint window is configured.
+    pub fn gate(&self) -> Gate {
+        self.shared.gate.clone()
     }
 
     /// Starts keeping a [`ShowTick`] per frame.
@@ -191,10 +281,14 @@ struct Output {
 }
 
 impl Output {
+    /// Configures the window's surface. This can fail when the interface thread hands the GPU
+    /// work at the same moment (Slint drawing its windows); the surface then stays stale and
+    /// the next frame tries again.
     fn configure(&mut self, device: &wgpu::Device) {
         if self.config.width > 0 && self.config.height > 0 {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             self.surface.configure(device, &self.config);
-            self.stale = false;
+            self.stale = pollster::block_on(scope.pop()).is_some();
         }
     }
 
@@ -205,6 +299,9 @@ impl Output {
         }
         if self.stale {
             self.configure(device);
+            if self.stale {
+                return None;
+            }
         }
         match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => Some(t),
@@ -294,6 +391,9 @@ fn run(engine: &SharedEngine, clock: Instant, rx: &Receiver<Msg>, shared: &Share
         }
         let Some((seq, snapshot)) = current.as_mut() else { continue };
 
+        // From taking the windows' frames to presenting them, the interface thread must not
+        // configure a window of its own (see `Gate`).
+        let _busy = shared.gate.enter();
         // Waiting for a window's next frame is what keeps the loop in step with its display.
         let frames: Vec<(usize, wgpu::SurfaceTexture)> =
             outputs.iter_mut().enumerate().filter_map(|(i, o)| Some((i, o.as_mut()?.acquire(&device)?))).collect();
@@ -343,6 +443,35 @@ mod tests {
 
     fn snapshot(comp: Composition) -> Box<Snapshot> {
         Box::new(Snapshot { comp, inputs: ModInputs::default(), preview: None, mapping: None, overlays: Vec::new() })
+    }
+
+    #[test]
+    fn a_hold_waits_for_the_frame_under_way_and_keeps_the_next_back() {
+        let gate = Gate::default();
+        let busy = gate.enter();
+        let (tx, rx) = mpsc::channel();
+        let other = gate.clone();
+        let pausing = std::thread::spawn(move || {
+            other.hold();
+            tx.send(()).unwrap();
+        });
+        // The hold can't start while the frame is under way.
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(busy);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        pausing.join().unwrap();
+
+        // The next frame waits until the hold is released.
+        let (tx, rx) = mpsc::channel();
+        let other = gate.clone();
+        let frame = std::thread::spawn(move || {
+            let _busy = other.enter();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        gate.release();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        frame.join().unwrap();
     }
 
     #[test]
