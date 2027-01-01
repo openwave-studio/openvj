@@ -30,21 +30,24 @@ Each clip SHALL have a transition setting: Layer (the default, which uses the la
 ## ADDED Requirements
 
 ### Requirement: Shader transitions
-A clip's Transition picker SHALL offer the shader transitions openVJ has loaded, after the fixed choices: a short list of picks first, then all of them by name, with a search box. While a shader transition runs, both clips SHALL keep playing, each through its own effects, and the transition's shader SHALL mix them from the outgoing clip at the start to the incoming clip at the end; the layer's effects, opacity and blend SHALL apply to the result, and clip sound SHALL crossfade over the same time. A clip launched on an empty layer SHALL transition from a transparent picture. The transition's settings SHALL show in the Clip tab under Length, and the transition and its settings SHALL be saved with the clip, move with it and be undoable. This covers what Resolume does with its transition mixers (wipes, pushes, zooms).
+While a clip's shader transition runs, both clips SHALL keep playing, each through its own effects, and the transition's shader SHALL mix them from the outgoing clip at the start to the incoming clip at the end. The layer's effects, opacity and blend SHALL apply to the result, and clip sound SHALL crossfade over the same time. A clip launched on an empty layer SHALL transition from a transparent picture. This covers what Resolume does with its transition mixers (wipes, pushes, zooms).
 
 #### Scenario: Wipe between two clips
 - **GIVEN** clip A playing, and clip B set to a left-to-right wipe over 2 s
 - **WHEN** clip B is launched
 - **THEN** after 1 s the left half of the layer shows B and the right half A, and after 2 s only B is drawn
 
-#### Scenario: Search
-- **WHEN** the VJ opens the Transition picker and types "cube"
-- **THEN** only the transitions with "cube" in their name are listed
-
 #### Scenario: Missing transition
 - **GIVEN** a composition whose clip uses a transition file that is no longer there, or that doesn't compile
 - **WHEN** the clip is launched
 - **THEN** it comes in with a crossfade of the same length, and the picker shows the missing transition's name
+
+### Requirement: Transition picker and settings
+A clip's Transition picker SHALL offer the loaded shader transitions after the fixed choices: a short list of picks first, then all of them by name, with a search box. The picked transition's settings SHALL show in the Clip tab under Length. The transition and its settings SHALL be saved with the clip, move with it and be undoable.
+
+#### Scenario: Search
+- **WHEN** the VJ opens the Transition picker and types "cube"
+- **THEN** only the transitions with "cube" in their name are listed
 
 #### Scenario: Settings
 - **GIVEN** clip B set to a directional wipe
