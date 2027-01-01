@@ -1128,7 +1128,15 @@ mod tests {
         }
         let mut fx = item("isf:glow", Kind::Effect, "Glow");
         fx.bundled = true;
+        fx.pack = "Ghost Arcade".into();
         items.push(fx);
+        // Other bundled packs: only the picks are kept.
+        for (id, name) in [("isf:Bad TV", "Bad TV"), ("isf:Zoom", "Zoom")] {
+            let mut i = item(id, Kind::Effect, name);
+            i.bundled = true;
+            i.pack = "Vidvox".into();
+            items.push(i);
+        }
         items.push(item("isf:mine", Kind::Generator, "Mine")); // user folder: not bundled
         let mut lib = Library::new(items, LibraryFile::default());
         lib.set_status("isf:c", Status::Unwanted); // a choice already made stays
@@ -1136,7 +1144,7 @@ mod tests {
         assert!(lib.apply_starter_set());
         let kept: Vec<_> =
             lib.items().iter().filter(|i| lib.status(&i.id) == Status::Kept).map(|i| i.id.as_str()).collect();
-        assert_eq!(kept, ["isf:a", "isf:d", "isf:glow", "gen:plasma"]);
+        assert_eq!(kept, ["isf:a", "isf:Bad TV", "isf:d", "isf:glow", "gen:plasma"]);
         assert_eq!(lib.status("isf:c"), Status::Unwanted);
         assert!(!lib.apply_starter_set(), "only once");
     }
