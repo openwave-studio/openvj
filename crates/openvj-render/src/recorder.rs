@@ -53,21 +53,17 @@ impl Engine {
             self.queue.write_buffer(&self.fx_uniform_buf, 0, &fx_data);
         }
 
-        if let Some(Ok(xray)) = &mut self.xray {
-            xray.upload(&self.device, &self.queue, &passes);
-        }
-        let mut xray_draw = 0;
-
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("openvj frame") });
         let mut fx_block = 0;
-        for (i, p) in passes.iter().enumerate() {
-            if let Draw::Milk { clip, time } = &p.draw {
-                if let Some(m) = self.milk.get_mut(clip) {
-                    m.render(&mut encoder, *time);
+        for (i, p) in passes.into_iter().enumerate() {
+            let draw = match p.draw {
+                Draw::Custom(step) => {
+                    step(&mut encoder);
+                    continue;
                 }
-                continue;
-            }
+                draw => draw,
+            };
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -81,14 +77,8 @@ impl Engine {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            match &p.draw {
-                Draw::Clear | Draw::Milk { .. } => {}
-                Draw::Xray { draws, src } => {
-                    if let Some(Ok(xray)) = &self.xray {
-                        xray.draw(&self.device, &self.sampler, &mut rp, src, draws, xray_draw);
-                    }
-                    xray_draw += draws.len();
-                }
+            match &draw {
+                Draw::Clear | Draw::Custom(_) => {}
                 Draw::Builtin(kind) => {
                     let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
@@ -159,6 +149,9 @@ impl Engine {
             }
         }
         self.queue.submit([encoder.finish()]);
+        if let Some(Ok(xray)) = &mut self.xray {
+            xray.end_frame();
+        }
     }
 
     /// Reads a display target back to the CPU as tightly packed RGBA8 (BGRA8 for

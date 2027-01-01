@@ -226,6 +226,9 @@ enum Pipeline {
     Unpremultiply,
 }
 
+/// See [`Draw::Custom`].
+pub(crate) type CustomStep = Box<dyn FnOnce(&mut wgpu::CommandEncoder) + Send>;
+
 enum Draw {
     Clear,
     Builtin(Pipeline),
@@ -236,16 +239,10 @@ enum Draw {
         /// (binding, view) per texture.
         textures: Vec<(u32, wgpu::TextureView)>,
     },
-    /// The X-Ray effect: the picture `src`, then anatomy meshes over it (see xray.rs).
-    Xray {
-        draws: Vec<xray::XrayDraw>,
-        src: wgpu::TextureView,
-    },
-    /// One frame of a MilkDrop clip's engine, at clip time `time`. Records its own passes.
-    Milk {
-        clip: ClipId,
-        time: f64,
-    },
+    /// A step that encodes its own GPU work instead of one fullscreen draw: its own render
+    /// passes (meshes, depth), compute passes, or another engine's frame. It gets the frame's
+    /// encoder at its place in the order; the recorder opens no pass for it.
+    Custom(CustomStep),
 }
 
 /// One fullscreen draw, or just a clear.

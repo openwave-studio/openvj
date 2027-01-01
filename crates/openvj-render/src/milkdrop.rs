@@ -6,11 +6,11 @@
 //! engine at thumbnail size, so a grid full of presets stays cheap.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use openvj_core::milkdrop::MilkPreset;
 
-use crate::{HDR, THUMB_SIZE, Target};
+use crate::{CustomStep, HDR, THUMB_SIZE, Target};
 
 /// Seconds a clip keeps its full-size engine after it was last on a layer or in the preview.
 pub(crate) const FULL_HOLD_SECS: f64 = 2.0;
@@ -20,7 +20,7 @@ const THUMB_MESH: [u32; 2] = [24, 18];
 
 /// GPU state of one MilkDrop clip.
 pub(crate) struct MilkClip {
-    engine: lactea::Engine,
+    engine: Arc<Mutex<MilkEngine>>,
     pub target: Target,
     /// The preset loaded: (id, file version).
     loaded: Option<(String, u64)>,
@@ -35,11 +35,13 @@ pub(crate) struct MilkClip {
     frame: u32,
 }
 
+struct MilkEngine(lactea::Engine);
+
 // SAFETY: the only part of `lactea::Engine` that isn't `Send` is its boxed
 // `dyn TextureProvider` (the trait has no `Send` bound). The one provider openVJ installs,
 // in `MilkClip::new`, is `FolderTextures`, which holds no thread-bound state and is checked to
-// be `Send` below. A `MilkClip` is only ever used from the thread that owns the render engine.
-unsafe impl Send for MilkClip {}
+// be `Send` below.
+unsafe impl Send for MilkEngine {}
 const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<FolderTextures>();
@@ -67,7 +69,7 @@ impl MilkClip {
         let mut engine = lactea::Engine::new(device, queue, cfg).map_err(|e| e.to_string())?;
         engine.set_texture_provider(Box::new(FolderTextures::new()));
         Ok(Self {
-            engine,
+            engine: Arc::new(Mutex::new(MilkEngine(engine))),
             target: Target::new(device, "milkdrop", w, h, HDR),
             loaded: None,
             error: None,
@@ -93,9 +95,14 @@ impl MilkClip {
         }
         self.loaded = Some(key);
         self.error = match std::fs::read(&preset.path) {
-            Ok(bytes) => {
-                self.engine.load_preset(&bytes, &preset.name, lactea::Transition::Cut).err().map(|e| e.to_string())
-            }
+            Ok(bytes) => self
+                .engine
+                .lock()
+                .unwrap()
+                .0
+                .load_preset(&bytes, &preset.name, lactea::Transition::Cut)
+                .err()
+                .map(|e| e.to_string()),
             Err(e) => Some(format!("can't read {}: {e}", preset.path.display())),
         };
     }
@@ -110,19 +117,20 @@ impl MilkClip {
             return;
         }
         if (gain - 1.0).abs() < 1e-4 {
-            self.engine.push_pcm_f32(samples, 1);
+            self.engine.lock().unwrap().0.push_pcm_f32(samples, 1);
         } else {
             let scaled: Vec<f32> = samples.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect();
-            self.engine.push_pcm_f32(&scaled, 1);
+            self.engine.lock().unwrap().0.push_pcm_f32(&scaled, 1);
         }
     }
 
-    /// Records one frame at clip time `time` (seconds) into [`MilkClip::target`].
-    pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder, time: f64) {
+    /// The step that records one frame at clip time `time` (seconds) into [`MilkClip::target`].
+    pub fn step(&mut self, time: f64) -> CustomStep {
         let clock = lactea::FrameClock { time, frame: self.frame };
         self.frame = self.frame.wrapping_add(1);
         let view = self.target.view.clone();
-        self.engine.render(encoder, &view, clock);
+        let engine = self.engine.clone();
+        Box::new(move |encoder| engine.lock().unwrap().0.render(encoder, &view, clock))
     }
 }
 

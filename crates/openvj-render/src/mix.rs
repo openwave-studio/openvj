@@ -46,7 +46,7 @@ impl Engine {
             let sensitivity = clip.param_values(inputs)[openvj_core::MILK_SENSITIVITY] * 2.0;
             m.push_audio(&self.pcm, sensitivity * self.pcm_gain);
             passes.push(Pass {
-                draw: Draw::Milk { clip: clip.id, time },
+                draw: Draw::Custom(m.step(time)),
                 target: m.target.view.clone(),
                 format: m.target.format,
                 clear: TRANSPARENT,
