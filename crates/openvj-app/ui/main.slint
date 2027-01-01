@@ -1828,6 +1828,9 @@ export component MainWindow inherits Window {
     in property <int> clip-autopilot;
     in property <[string]> trigger-styles;
     in property <int> clip-trigger;
+    in property <[string]> resolutions;
+    in property <int> clip-resolution;
+    in property <bool> clip-generator;
     in property <bool> clip-synced;
     in property <bool> clip-valid;
     in property <string> clip-title;
@@ -1921,6 +1924,7 @@ export component MainWindow inherits Window {
     callback clip-autopilot-picked(int);
     callback clip-router-input-picked(int);
     callback clip-trigger-picked(int);
+    callback clip-resolution-picked(int);
     callback clip-synced-picked(bool);
     callback layer-side-picked(int);
     callback layer-group-picked(int);
@@ -2466,6 +2470,9 @@ export component MainWindow inherits Window {
                     clip-autopilot: root.clip-autopilot;
                     trigger-styles: root.trigger-styles;
                     clip-trigger: root.clip-trigger;
+                    resolutions: root.resolutions;
+                    clip-resolution: root.clip-resolution;
+                    clip-generator: root.clip-generator;
                     clip-synced: root.clip-synced;
                     clip-valid: root.clip-valid;
                     clip-title: root.clip-title;
@@ -2503,6 +2510,7 @@ export component MainWindow inherits Window {
                     clip-autopilot-picked(i) => { root.clip-autopilot-picked(i); }
                     clip-router-input-picked(i) => { root.clip-router-input-picked(i); }
                     clip-trigger-picked(i) => { root.clip-trigger-picked(i); }
+                    clip-resolution-picked(i) => { root.clip-resolution-picked(i); }
                     clip-synced-picked(b) => { root.clip-synced-picked(b); }
                     layer-side-picked(i) => { root.layer-side-picked(i); }
                     layer-group-picked(i) => { root.layer-group-picked(i); }

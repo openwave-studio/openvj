@@ -6,6 +6,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ## [Unreleased]
 
+### Under the hood
+
+- The render engine was rebuilt around one interface for everything that makes or changes a picture. It can now run on its own thread, draw 3D and compute steps, and take new kinds of visuals (shader transitions, particle systems, other effect formats) without changes to the mixer.
+
 ### Audio
 
 - A finer audio analysis beside the four bands: seven narrow bands, **Kick** (kick drums, not bass notes, using fosfora's trained kick model), **Onset**, **Brightness**, noisiness, the 12 pitch classes and the **musical key**. It runs about 90 times a second whatever the frame rate.
@@ -23,6 +27,7 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ### Generators
 
+- **Resolution** on generator clips (Clip tab): Full, Half or Quarter of the composition size. A heavy shader or MilkDrop preset is drawn smaller and scaled up smoothly to fill its layer, while everything else stays at full size.
 - **Shapes**: up to 4,096 copies of a shape in a Grid, Hex, Circle, Polar, Spiral or Sphere layout, coloured from the active colour pool, with a tempo wave that travels through the copies and moves their scale, spin, opacity and distance from the centre. A PNG logo can be the shape, and colours can come from a chosen pool, an image or another layer's picture.
 
 ### Colour pools

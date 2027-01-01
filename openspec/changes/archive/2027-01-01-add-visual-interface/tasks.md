@@ -19,6 +19,6 @@ Each group is its own PR. Tell the render-touching threads before opening PR 1 a
 - [x] 3.4 Port built-in generators, media, the Layer Router, MilkDrop and Shapes; `clip_passes` no longer names a kind
 
 ## 4. Resolution per clip
-- [ ] 4.1 `Clip::resolution` (Full, Half, Quarter), saved only when not Full; the Clip tab choice for generator clips
-- [ ] 4.2 Render test: a Half clip leases a half-size picture and fills the layer
-- [ ] 4.3 README.md ("What works", crate map), CHANGELOG.md; archive this change
+- [x] 4.1 `Clip::resolution` (Full, Half, Quarter), saved only when not Full; the Clip tab choice for generator clips
+- [x] 4.2 Render test: a Half clip leases a half-size picture and fills the layer
+- [x] 4.3 README.md ("What works", crate map), CHANGELOG.md; archive this change

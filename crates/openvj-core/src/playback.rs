@@ -161,6 +161,47 @@ impl TriggerStyle {
     }
 }
 
+/// The size a generator clip is drawn at, as a share of the composition: a heavy generator
+/// at Half costs a quarter of the pixels and is scaled up smoothly to fill its layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 3] = [Resolution::Full, Resolution::Half, Resolution::Quarter];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Resolution::Full => "Full",
+            Resolution::Half => "Half",
+            Resolution::Quarter => "Quarter",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap()
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or_default()
+    }
+
+    /// `size` at this resolution, never smaller than 16 pixels a side.
+    pub fn of(self, size: (u32, u32)) -> (u32, u32) {
+        let div = match self {
+            Resolution::Full => return size,
+            Resolution::Half => 2,
+            Resolution::Quarter => 4,
+        };
+        ((size.0 / div).max(16).min(size.0), (size.1 / div).max(16).min(size.1))
+    }
+}
+
 /// Where a clip is at a moment in time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipTime {

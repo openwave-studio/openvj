@@ -312,6 +312,9 @@ export component PropertiesPanel inherits Rectangle {
     in property <int> clip-autopilot;
     in property <[string]> trigger-styles;
     in property <int> clip-trigger;
+    in property <[string]> resolutions;
+    in property <int> clip-resolution;
+    in property <bool> clip-generator;
     in property <bool> clip-synced;
 
     callback param-set(int, int, int, float);
@@ -343,6 +346,7 @@ export component PropertiesPanel inherits Rectangle {
     callback clip-autopilot-picked(int);
     callback clip-router-input-picked(int);
     callback clip-trigger-picked(int);
+    callback clip-resolution-picked(int);
     callback clip-synced-picked(bool);
     callback layer-side-picked(int);
     callback layer-group-picked(int);
@@ -799,6 +803,16 @@ export component PropertiesPanel inherits Rectangle {
                         text: name;
                         active: root.clip-trigger == i;
                         clicked => { root.clip-trigger-picked(i); }
+                    }
+                }
+                // Generators only: draw at a share of the composition size and scale up.
+                if root.clip-generator: LabelledRow {
+                    label: "Resolution";
+                    for name[i] in root.resolutions: FlatButton {
+                        height: 22px;
+                        text: name;
+                        active: root.clip-resolution == i;
+                        clicked => { root.clip-resolution-picked(i); }
                     }
                 }
                 LabelledRow {

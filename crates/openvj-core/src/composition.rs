@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::playback::position;
 use crate::{
     Autopilot, ClipTime, DEFAULT_CLIP_SECS, Effect, GeneratorKind, MidiMap, ModInputs, Modulation, PARAM_COUNT,
-    PlayMode, Span, TransitionStyle, TriggerStyle,
+    PlayMode, Resolution, Span, TransitionStyle, TriggerStyle,
 };
 
 /// File extensions treated as still images.
@@ -403,6 +403,9 @@ pub struct Clip {
     /// A colour from the grid menu's palette (1-based), as Resolume's clip colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+    /// The size a generator clip is drawn at. Media clips ignore it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub resolution: Resolution,
 }
 
 /// Cue points per clip.
@@ -464,6 +467,7 @@ impl Clip {
             macros: Vec::new(),
             autopilot: Autopilot::Off,
             trigger: TriggerStyle::Normal,
+            resolution: Resolution::Full,
             audio: crate::ClipAudio::default(),
             in_secs: None,
             out_secs: None,

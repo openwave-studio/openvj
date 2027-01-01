@@ -619,6 +619,7 @@ impl App {
         ui.set_transition_lengths(ModelRc::new(VecModel::from(lengths)));
         ui.set_autopilot_modes(names(Autopilot::ALL.iter().map(|m| m.name()).collect()));
         ui.set_trigger_styles(names(TriggerStyle::ALL.iter().map(|m| m.name()).collect()));
+        ui.set_resolutions(names(openvj_core::Resolution::ALL.iter().map(|m| m.name()).collect()));
         ui.set_crossfade_curves(names(CrossfadeCurve::ALL.iter().map(|c| c.name()).collect()));
         ui.set_link_available(Link::AVAILABLE);
         ui.set_syphon_available(syphon_out::AVAILABLE);
@@ -1919,6 +1920,8 @@ impl App {
             ui.set_router_inputs(ModelRc::new(VecModel::from(labels)));
             ui.set_clip_router_input(current);
             ui.set_clip_trigger(clip.trigger.index() as i32);
+            ui.set_clip_resolution(clip.resolution.index() as i32);
+            ui.set_clip_generator(clip.source.is_generator());
             ui.set_clip_synced(clip.sync_beats.is_some());
         } else {
             ui.set_preview_label(SharedString::default());
@@ -2376,6 +2379,14 @@ impl App {
             *current = input;
             self.props_dirty = true;
             self.grid_dirty = true;
+        }
+    }
+
+    /// Sets the size the selected generator clip is drawn at.
+    pub fn clip_resolution(&mut self, resolution: usize) {
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
+            clip.resolution = openvj_core::Resolution::from_index(resolution);
+            self.props_dirty = true;
         }
     }
 
