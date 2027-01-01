@@ -741,6 +741,10 @@ impl Engine {
         self.assets.particle_quality = quality;
     }
 
+    pub fn particle_quality(&self) -> openvj_core::fosfora::ParticleQuality {
+        self.assets.particle_quality
+    }
+
     pub fn set_audio_samples(&mut self, samples: &[f32], sample_rate: u32, gain: f32) {
         self.pcm.clear();
         self.pcm.extend_from_slice(samples);

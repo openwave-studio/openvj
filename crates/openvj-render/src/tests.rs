@@ -2040,7 +2040,8 @@ fn lively(now: f64) -> ModInputs {
 }
 
 /// Every piece of the bundled Fosfora pack compiles on the GPU and draws. Set
-/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each.
+/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each, and `OPENVJ_FOSFORA_ONLY`
+/// to a comma-separated list of names to draw only those.
 #[test]
 fn fosfora_pack_renders() {
     use openvj_core::{effect_folders::Scanner, set_library};
@@ -2055,7 +2056,9 @@ fn fosfora_pack_renders() {
     let r = Scanner::new(vec![dir], check_effect).scan().unwrap();
     assert!(r.errors.is_empty(), "{:#?}", r.errors);
     assert_eq!((r.generators.len(), r.effects.len()), (54, 3), "22 shader and 32 particle generators, 3 effects");
-    e.assets.particle_cap = 20_000;
+    // Few particles: the test draws on a CPU. `OPENVJ_FOSFORA_PARTICLES` raises it for pictures.
+    e.assets.particle_cap =
+        std::env::var("OPENVJ_FOSFORA_PARTICLES").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
     let lib = r.into_library();
     let only = std::env::var("OPENVJ_FOSFORA_ONLY").ok();
     let pieces: Vec<_> = lib

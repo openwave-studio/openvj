@@ -287,6 +287,8 @@ export component SettingsOverlay inherits Rectangle {
     in property <bool> syphon-receiving;
     in property <string> syphon-error;
     in property <[SyphonOutputData]> syphon-outputs;
+    /// Particles quality: 0 Low, 1 Medium, 2 High, 3 Ultra.
+    in property <int> particle-quality;
     // Media.
     in property <string> media-folder;
     in property <int> missing-media;
@@ -301,6 +303,7 @@ export component SettingsOverlay inherits Rectangle {
     callback clear-mapping();
     callback toggle-test-card();
     callback syphon-toggle();
+    callback particle-quality-picked(int);
     callback choose-folder();
     callback relink-media();
     callback closed();
@@ -309,7 +312,7 @@ export component SettingsOverlay inherits Rectangle {
     property <[{name: string, words: string}]> pages: [
         { name: "Audio", words: "audio input device microphone line analyser fft bands gain smoothing output speakers headphones clip sound volume" },
         { name: "Tempo", words: "tempo bpm ableton link sync tap beat opendj osc phrase drop track key control touchosc remote resolume port" },
-        { name: "Output", words: "output window fullscreen screen projector display syphon share apps mapping advanced slices masks warp resolume test card" },
+        { name: "Output", words: "output window fullscreen screen projector display syphon share apps mapping advanced slices masks warp resolume test card particles quality fosfora" },
         { name: "Media", words: "media folder files browser relink missing shadertoy api key import" },
         { name: "Keyboard", words: "keyboard shortcuts keys" },
         { name: "About", words: "about version license licence credits syphon ffmpeg ghost arcade vidvox gnomalab fosfora gl-transitions transitions vhs fonts xray mediapipe bodyparts3d help" },
@@ -649,6 +652,20 @@ export component SettingsOverlay inherits Rectangle {
                                         font-size: 11px;
                                         vertical-alignment: center;
                                     }
+                                }
+                            }
+                        }
+
+                        if root.page == 2: VerticalLayout {
+                            alignment: start;
+                            PrefRow {
+                                title: "Particles";
+                                detail: "How many particles Fosfora's particle pieces use. High is what each piece was made for; go lower if the frame rate drops.";
+                                for name[i] in ["Low", "Medium", "High", "Ultra"]: SettingsButton {
+                                    text: name;
+                                    min-width: 56px;
+                                    primary: root.particle-quality == i;
+                                    clicked => { root.particle-quality-picked(i); }
                                 }
                             }
                         }

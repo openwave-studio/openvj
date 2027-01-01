@@ -3406,16 +3406,12 @@ fn create_rd_resources(
     });
 
     // Load & compile R-D compute shader
+    // The host hands the shader's text in under `compute_shader` (see `build::build`);
+    // without one, fosfora's own.
     let rd_shader_source = if rd_def.compute_shader.is_empty() {
         include_str!("../../../shaders/fosfora/shaders/turing_rd.wgsl").to_string()
     } else {
-        // Try to load from file, fall back to built-in
-        let base = std::path::Path::new("assets/shaders");
-        let path = base.join(&rd_def.compute_shader);
-        std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            log::warn!("Failed to load R-D shader {}: {e}, using built-in", path.display());
-            include_str!("../../../shaders/fosfora/shaders/turing_rd.wgsl").to_string()
-        })
+        rd_def.compute_shader.clone()
     };
 
     let rd_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -3587,14 +3583,11 @@ fn create_trail_field_resources(
         ],
     });
 
+    // As for reaction-diffusion: the shader's text, or fosfora's own.
     let diffuse_source = if tf_def.compute_shader.is_empty() {
         include_str!("../../../shaders/fosfora/shaders/polycephalum_diffuse.wgsl").to_string()
     } else {
-        let path = std::path::Path::new("assets/shaders").join(&tf_def.compute_shader);
-        std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            log::warn!("Failed to load trail-field diffuse shader {}: {e}, using built-in", path.display());
-            include_str!("../../../shaders/fosfora/shaders/polycephalum_diffuse.wgsl").to_string()
-        })
+        tf_def.compute_shader.clone()
     };
     let diffuse_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("trail-field-diffuse-shader"),

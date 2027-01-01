@@ -801,7 +801,14 @@ impl FosforaVisual {
                 self.count_due = false;
                 let built = particle_def(section).and_then(|def| {
                     let def = openvj_particles::build::scaled(&def, key.1.multiplier(), cap, device);
-                    openvj_particles::build::build(device, &gpu.queue, &def, section.sim.as_deref(), &section.assets)
+                    openvj_particles::build::build(
+                        device,
+                        &gpu.queue,
+                        &def,
+                        section.sim.as_deref(),
+                        section.field.as_deref(),
+                        &section.assets,
+                    )
                 });
                 match built {
                     Ok(mut ps) => {

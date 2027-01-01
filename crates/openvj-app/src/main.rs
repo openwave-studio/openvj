@@ -606,6 +606,7 @@ fn main() -> Result<()> {
     on!(on_osc_out_edited, |a, t: slint::SharedString| a.osc_out_edited(&t));
     on!(on_clock_toggle, |a| a.clock_toggle());
     on!(on_syphon_toggle, |a| a.syphon_toggle());
+    on!(on_particle_quality_picked, |a, i: i32| a.particle_quality_picked(i.max(0) as usize));
     on!(on_midi_toggle, |a| a.midi_toggle());
     on!(on_midi_clear, |a| a.midi_clear());
     on!(on_midi_twister, |a| a.midi_twister());

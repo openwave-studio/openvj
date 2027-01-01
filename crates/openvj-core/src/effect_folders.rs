@@ -458,15 +458,23 @@ mod tests {
         write(&d.join("flat.pfx"), &pfx("flat.wgsl", ""));
         write(&d.join("flat.wgsl"), "// flat");
         write(&d.join("lost.pfx"), &pfx("nowhere.wgsl", ""));
-        write(&d.join("swarm.pfx"), &pfx("flat.wgsl", r#", "particles": {"max_count": 100}"#));
+        // A particle piece: its section is kept, with the simulation shader it names.
+        write(
+            &d.join("swarm.pfx"),
+            &pfx("flat.wgsl", r#", "particles": {"max_count": 100, "compute_shader": "sim.wgsl"}"#),
+        );
+        write(&d.join("sim.wgsl"), "// sim");
         let mut s = Scanner::new(vec![d.clone()], ok);
         let r = s.scan().unwrap();
         let ids: Vec<&str> = r.generators.iter().map(|t| t.id()).collect();
-        assert_eq!(ids, ["pfx-flat", "pfx-glow"]);
+        assert_eq!(ids, ["pfx-flat", "pfx-glow", "pfx-swarm"]);
+        let swarm = r.generators[2].def.fosfora.as_ref().unwrap();
+        let particles = swarm.particles.as_ref().unwrap();
+        assert_eq!((particles.section["max_count"].as_u64(), particles.sim.as_deref()), (Some(100), Some("// sim")));
+        assert!(swarm.files.iter().any(|f| f.ends_with("sim.wgsl")), "reloads when the simulation is saved");
         assert!(r.effects.is_empty());
         let messages: Vec<&str> = r.errors.iter().map(|e| e.message.as_str()).collect();
         assert!(messages.iter().any(|m| m.contains("nowhere.wgsl")), "{messages:?}");
-        assert!(messages.iter().any(|m| m.contains("GPU particles")), "{messages:?}");
         let glow = r.generators.iter().find(|t| t.id() == "pfx-glow").unwrap();
         assert_eq!(glow.def.fosfora.as_ref().unwrap().passes[0].wgsl, "// one");
         assert_eq!(crate::library::pack_name(glow), "Pack", "named after the folder above effects/");

@@ -125,8 +125,10 @@ fn particle_pieces_draw() {
         let def = build::scaled(&def, 1.0, 20_000, &device);
         let sim = (!def.compute_shader.is_empty())
             .then(|| std::fs::read_to_string(pack().join("shaders").join(&def.compute_shader)).unwrap());
+        let field =
+            build::field_shader(&def).map(|name| std::fs::read_to_string(pack().join("shaders").join(name)).unwrap());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut ps = match build::build(&device, &queue, &def, sim.as_deref(), &pack()) {
+        let mut ps = match build::build(&device, &queue, &def, sim.as_deref(), field.as_deref(), &pack()) {
             Ok(ps) => ps,
             Err(e) => {
                 failed.push(format!("{stem}: {e}"));

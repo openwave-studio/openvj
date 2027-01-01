@@ -1729,6 +1729,8 @@ export component MainWindow inherits Window {
     in property <string> syphon-error;
     in property <[SyphonOutputData]> syphon-outputs;
     callback syphon-toggle();
+    in property <int> particle-quality: 2;
+    callback particle-quality-picked(int);
     in property <int> missing-media;
     in property <string> status;
     in property <bool> can-undo;
@@ -2631,6 +2633,7 @@ export component MainWindow inherits Window {
             syphon-receiving: root.syphon-receiving;
             syphon-error: root.syphon-error;
             syphon-outputs: root.syphon-outputs;
+            particle-quality: root.particle-quality;
             media-folder: root.browser-path;
             missing-media: root.missing-media;
             audio-toggle => { root.audio-toggle(); }
@@ -2643,6 +2646,7 @@ export component MainWindow inherits Window {
             clear-mapping => { root.clear-mapping(); }
             toggle-test-card => { root.toggle-test-card(); }
             syphon-toggle => { root.syphon-toggle(); }
+            particle-quality-picked(i) => { root.particle-quality-picked(i); }
             choose-folder => { root.browser-choose-folder(); }
             relink-media => { root.relink-media(); }
             closed => { root.settings-open = false; keys.focus(); }

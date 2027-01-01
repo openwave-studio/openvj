@@ -102,6 +102,8 @@ pub struct Particles {
     pub section: serde_json::Value,
     /// The simulation shader it names, if it names one.
     pub sim: Option<String>,
+    /// The shader its reaction-diffusion or trail field names, if it has one.
+    pub field: Option<String>,
     /// The folder its pictures are looked up in (under `images/`).
     pub assets: PathBuf,
 }
@@ -285,8 +287,13 @@ pub fn shader_files(path: &Path) -> Vec<PathBuf> {
     if names.is_empty() {
         names.push(&file.shader);
     }
-    if let Some(sim) = file.particles.as_ref().and_then(|p| p["compute_shader"].as_str()) {
-        names.push(sim);
+    if let Some(particles) = &file.particles {
+        let named = [
+            &particles["compute_shader"],
+            &particles["reaction_diffusion"]["compute_shader"],
+            &particles["trail_field"]["compute_shader"],
+        ];
+        names.extend(named.into_iter().filter_map(|n| n.as_str()));
     }
     names.into_iter().filter(|n| !n.is_empty()).map(|n| shader_path(dir, n)).collect()
 }
@@ -435,7 +442,12 @@ pub fn parse(
                 Some(name) if !name.is_empty() => Some(read(name)?),
                 _ => None,
             };
-            Some(Particles { section, sim, assets: PathBuf::new() })
+            let named = |key: &str| section[key]["compute_shader"].as_str().filter(|n| !n.is_empty());
+            let field = match named("reaction_diffusion").or(named("trail_field")) {
+                Some(name) => Some(read(name)?),
+                None => None,
+            };
+            Some(Particles { section, sim, field, assets: PathBuf::new() })
         }
         None => None,
     };

@@ -81,14 +81,23 @@ pub fn scaled(def: &ParticleDef, multiplier: f32, cap: u32, device: &wgpu::Devic
     def
 }
 
+/// The shader a section's reaction-diffusion or trail field names, if it has one.
+pub fn field_shader(def: &ParticleDef) -> Option<&str> {
+    let rd = def.reaction_diffusion.as_ref().map(|rd| rd.compute_shader.as_str());
+    let trail = def.trail_field.as_ref().map(|tf| tf.compute_shader.as_str());
+    rd.or(trail).filter(|name| !name.is_empty())
+}
+
 /// Builds the system a particle section describes. `sim` is the text of the simulation
-/// shader the section names (none: fosfora's built-in one), `assets` the folder holding
-/// `images/`.
+/// shader the section names (none: fosfora's built-in one), `field` the text of its
+/// reaction-diffusion or trail-field shader (none: fosfora's own), `assets` the folder
+/// holding `images/`.
 pub fn build(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     def: &ParticleDef,
     sim: Option<&str>,
+    field: Option<&str>,
     assets: &Path,
 ) -> Result<ParticleSystem, String> {
     if let Some(what) = unsupported(def) {
@@ -98,6 +107,16 @@ pub fn build(
     if limits.max_bind_groups < 5 || limits.max_storage_buffers_per_shader_stage < 16 {
         return Err("this GPU can't run particle simulations".to_string());
     }
+    // The system takes a field shader's text where the file has its name.
+    let mut def = def.clone();
+    let field = field.unwrap_or_default().to_string();
+    if let Some(rd) = &mut def.reaction_diffusion {
+        rd.compute_shader = field.clone();
+    }
+    if let Some(tf) = &mut def.trail_field {
+        tf.compute_shader = field;
+    }
+    let def = &def;
     let image_emitter = def.emitter.shape == "image";
     let source = compute_source(match sim {
         Some(sim) => sim,
