@@ -32,6 +32,17 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
+## Analogue looks from vhs-productions
+
+The VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, Digital Glitch, Ordered Dither,
+Halftone, Thermal Camera, Colourizer and Lens Finish effects (in
+[crates/openvj-core/effects](crates/openvj-core/effects)) are ported from the shaders of
+[vhs-productions](https://github.com/dmitrykurash/vhs-productions), © 2026 Dmitry Kurash, under the
+MIT licence, reproduced in
+[packaging/licenses/vhs-productions-LICENSE.txt](packaging/licenses/vhs-productions-LICENSE.txt).
+The editor they come from runs at <https://www.vhs.productions>. Their noise functions are Dave
+Hoskins' "Hash without Sine" (MIT, © 2014 David Hoskins).
+
 ## X-Ray effect: anatomy models and face tracking models
 
 The X-Ray effect is rebuilt from [X-Ray Mirror](https://github.com/Hashem-Al-Ghaili/xray-mirror),

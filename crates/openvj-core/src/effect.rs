@@ -39,6 +39,18 @@ const BUILTIN: &[(&str, &str)] = &[
     ("bloom", include_str!("../effects/bloom.fs")),
     ("vignette", include_str!("../effects/vignette.fs")),
     ("infinite_zoom", include_str!("../effects/infinite_zoom.fs")),
+    ("vhs_tape", include_str!("../effects/vhs_tape.fs")),
+    ("crt", include_str!("../effects/crt.fs")),
+    ("weak_signal", include_str!("../effects/weak_signal.fs")),
+    ("tv_static", include_str!("../effects/tv_static.fs")),
+    ("vertical_roll", include_str!("../effects/vertical_roll.fs")),
+    ("sync_tear", include_str!("../effects/sync_tear.fs")),
+    ("digital_glitch", include_str!("../effects/digital_glitch.fs")),
+    ("ordered_dither", include_str!("../effects/ordered_dither.fs")),
+    ("halftone", include_str!("../effects/halftone.fs")),
+    ("thermal_camera", include_str!("../effects/thermal_camera.fs")),
+    ("colourizer", include_str!("../effects/colourizer.fs")),
+    ("lens_finish", include_str!("../effects/lens_finish.fs")),
     (crate::xray::XRAY_ID, include_str!("../effects/xray.fs")),
 ];
 
