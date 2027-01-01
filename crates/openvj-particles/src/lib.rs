@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod build;
 pub mod compute_raster;
 pub mod emitter;
 pub mod flow_field;
