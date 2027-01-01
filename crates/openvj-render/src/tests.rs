@@ -1711,3 +1711,28 @@ fn effect_chains_share_a_few_pooled_pictures() {
     // An effect's input, its output and the dry/wet mix: three at most, however many layers.
     assert!(e.pool.len() <= 3, "{} pooled pictures", e.pool.len());
 }
+
+#[test]
+fn a_half_resolution_generator_is_drawn_small_and_fills_the_layer() {
+    let Some(mut e) = engine(64, 36) else { return };
+    let mut comp = Composition::new(64, 36, 1, 1);
+    comp.set_clip(0, 0, ClipSource::Generator { kind: GeneratorKind::ALL[0] }).unwrap();
+    comp.trigger(0, 0, 0.0);
+    // Twice: the first frame also draws the new clip's thumbnail.
+    e.render(&comp, 0.1, &inputs(0.1), None);
+    e.render(&comp, 0.1, &inputs(0.1), None);
+    let (full, passes) = (e.read_target(e.output()), e.last_pass_count());
+
+    comp.layers[0].clips[0].as_mut().unwrap().resolution = openvj_core::Resolution::Half;
+    e.render(&comp, 0.1, &inputs(0.1), None);
+    let half = e.read_target(e.output());
+    // One more pass: the scale up from the small picture, which the pool holds.
+    assert_eq!(e.last_pass_count(), passes + 1);
+    assert!(e.pool.sizes().contains(&(32, 18)), "{:?}", e.pool.sizes());
+    // The same picture, softer: it fills the layer, so the average colour barely moves.
+    let (a, b) = (mean(&full), mean(&half));
+    for c in 0..3 {
+        assert!((a[c] - b[c]).abs() < 12.0, "full {a:?}, half {b:?}");
+    }
+    assert_ne!(full, half);
+}

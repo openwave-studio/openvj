@@ -49,6 +49,16 @@ impl Pool {
         self.free.retain(|(_, used)| frame - used < KEEP_FRAMES);
     }
 
+    /// Sizes of the pictures the pool holds.
+    #[cfg(test)]
+    pub fn sizes(&self) -> Vec<(u32, u32)> {
+        self.free
+            .iter()
+            .map(|(t, _)| (t.width, t.height))
+            .chain(self.leased.iter().map(|t| (t.width, t.height)))
+            .collect()
+    }
+
     /// Pictures the pool holds, leased or free.
     #[cfg(test)]
     pub fn len(&self) -> usize {
