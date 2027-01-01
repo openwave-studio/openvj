@@ -173,7 +173,9 @@ fn particle_def(particles: &Particles) -> Result<ParticleDef, String> {
 }
 
 /// Particles a piece gets when it is drawn small: a thumbnail or the preview.
-const SMALL_PARTICLES: u32 = 20_000;
+const SMALL_PARTICLES: u32 = 200_000;
+/// How long a thumbnail or preview emits at the file's own rate, so the picture fills in.
+const FILL_SECONDS: f32 = 0.5;
 
 /// The audio values of a frame's value block, under the names the particle simulation
 /// reads them by.
@@ -575,6 +577,10 @@ pub(crate) struct FosforaVisual {
     particles: Option<(SharedParticles, (u64, ParticleQuality, u32))>,
     /// A frame's particle count has been copied out and not asked for yet.
     count_due: bool,
+    /// For a thumbnail or the preview: the emit rate the file asks for, the one that fits
+    /// the smaller count, and how long the system has run. It starts on the first, since a
+    /// thumbnail has well under a second to fill in.
+    fill: (f32, f32, f32),
 }
 
 /// The uniform buffers of one use. Written while recording; every write lands before the
@@ -800,7 +806,9 @@ impl FosforaVisual {
                 self.particles = None;
                 self.count_due = false;
                 let built = particle_def(section).and_then(|def| {
+                    let asked = def.emit_rate * key.1.multiplier();
                     let def = openvj_particles::build::scaled(&def, key.1.multiplier(), cap, device);
+                    self.fill = (asked, def.emit_rate, 0.0);
                     openvj_particles::build::build(
                         device,
                         &gpu.queue,
@@ -835,6 +843,9 @@ impl FosforaVisual {
                 self.count_due = !self.count_due;
                 let mut values = [0.0; PARAM_SLOTS];
                 values.copy_from_slice(&block[PARAMS..PARAMS + PARAM_SLOTS]);
+                let (asked, fits, age) = self.fill;
+                ps.emit_rate = if !io.full && age < FILL_SECONDS { asked } else { fits };
+                self.fill.2 = age + dt;
                 ps.prepare(dt, block[0], [size.0 as f32, size.1 as f32], &values, &features(&block));
                 velocity = ps.particle_velocity().map(|(view, _)| view.clone());
                 particles = Some(shared_ps.clone());

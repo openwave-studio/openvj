@@ -2084,6 +2084,9 @@ fn fosfora_pack_renders() {
     e.set_media_frame(img, 8, 8, &picture(0));
     under.trigger(0, 0, 0.0);
     let mut failed = Vec::new();
+    // A simulation takes a while to fill in: `OPENVJ_FOSFORA_FRAMES` draws more of it (30 a second).
+    let frames = std::env::var("OPENVJ_FOSFORA_FRAMES").ok().and_then(|n| n.parse().ok());
+    let frames: u32 = frames.unwrap_or(if shots.is_some() { 90 } else { 12 });
     for t in &pieces {
         let id = t.id();
         let comp = if t.is_generator() {
@@ -2097,7 +2100,7 @@ fn fosfora_pack_renders() {
             c
         };
         let scope = e.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        for frame in 0..if shots.is_some() { 90 } else { 12 } {
+        for frame in 0..frames {
             let now = 0.5 + frame as f64 / 30.0;
             // Sound to draw: a 110 Hz tone and a spectrum that leans on the bass.
             let tone: Vec<f32> = (0..1600)

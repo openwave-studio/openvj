@@ -24,6 +24,21 @@ pub const THUMB_SECONDS: f64 = 3.0;
 /// Draws per thumbnail (one per output frame).
 pub const THUMB_STEPS: u32 = 8;
 
+/// Draws for a piece with a particle simulation, which fills in frame by frame however much
+/// time a frame is told has passed: the same seconds at 30 frames a second.
+pub const PARTICLE_THUMB_STEPS: u32 = 90;
+
+/// Draws a clip's thumbnail takes.
+fn steps_for(clip: &Clip) -> u32 {
+    let particles = match &clip.source {
+        ClipSource::Isf { generator } => {
+            generator.ty().is_some_and(|t| t.def.fosfora.as_ref().is_some_and(|p| p.particles.is_some()))
+        }
+        _ => false,
+    };
+    if particles { PARTICLE_THUMB_STEPS } else { THUMB_STEPS }
+}
+
 /// Frames a job may wait for a source to show anything (a MilkDrop preset loading) before it
 /// gives up.
 const MAX_WAIT_FRAMES: u32 = 240;
@@ -199,7 +214,8 @@ impl Engine {
             passes.push(Self::blend_pass(&target, &t.preview, &t.preview, MODE_MIX, 0.0));
             return Some(job.key);
         };
-        let time = THUMB_SECONDS * (job.step + 1) as f64 / THUMB_STEPS as f64;
+        let steps = steps_for(&clip);
+        let time = THUMB_SECONDS * (job.step + 1) as f64 / steps as f64;
         let inputs = synthetic_inputs(time);
         let live_pcm = std::mem::replace(&mut self.pcm, synthetic_pcm(time, self.pcm_rate));
         let drawn = passes.len();
@@ -219,7 +235,7 @@ impl Engine {
         } else {
             job.waited += 1;
         }
-        if job.step >= THUMB_STEPS {
+        if job.step >= steps {
             return Some(job.key);
         }
         if job.waited >= MAX_WAIT_FRAMES {

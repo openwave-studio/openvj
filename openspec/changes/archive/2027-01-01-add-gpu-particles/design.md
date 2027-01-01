@@ -23,3 +23,7 @@ As in fosfora's layer: each frame the simulation is stepped (compute), the piece
 ## Audio
 
 The particle uniform block takes the same values as the fragment block, from `ModInputs.detail` and the tempo clock, scaled by Reactivity. Values openVJ lacks read fosfora's neutral values (zero; pan centred).
+
+## Tests
+
+fosfora's unit tests for this code were not carried over: most of them exercise the parts that were cut or reach into fosfora's app. Two tests stand in for them. `crates/openvj-particles/tests/pieces.rs` builds every bundled particle piece, steps it 45 frames and checks that nothing fails validation and that it draws; openvj-render's `fosfora_pack_renders` draws every piece of the pack through the host, finish included.
