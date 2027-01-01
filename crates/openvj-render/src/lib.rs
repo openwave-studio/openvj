@@ -1147,6 +1147,19 @@ impl Engine {
         values.set("AUDIO_TIME", &sig.map(|s| s.clock));
         values.set("AUDIO_ALL", &[all.level, all.hits, all.presence, all.clock]);
         values.set("BEAT_EVENTS", &beat_events(inputs.beat));
+        // The finer analysis: narrow bands, kick and onset, spectral shape, key and the 12
+        // pitch classes. Pitch classes count from C in twelfths.
+        let d = &inputs.detail;
+        let key =
+            d.key.map_or([0.0; 4], |k| [k.tonic as f32 / 12.0, k.minor as u8 as f32, d.key_confidence, k.value()]);
+        values.set("AUDIO_BANDS_LO", &d.bands[..4]);
+        values.set("AUDIO_BANDS_HI", &[d.bands[4], d.bands[5], d.bands[6], all.level]);
+        values.set("AUDIO_EVENTS", &[d.kick, d.onset, d.flux, d.note as f32 / 12.0]);
+        values.set("AUDIO_SHAPE", &[d.brightness, d.noisiness, d.rolloff, d.bandwidth]);
+        values.set("AUDIO_KEY", &key);
+        values.set("AUDIO_CHROMA0", &d.chroma[..4]);
+        values.set("AUDIO_CHROMA1", &d.chroma[4..8]);
+        values.set("AUDIO_CHROMA2", &d.chroma[8..]);
         values.set("TIME", &[(time % 3600.0) as f32]);
         values.set("TIMEDELTA", &[delta as f32]);
         values.set("FRAMEINDEX", &[state.frame as f32]);
@@ -3184,6 +3197,60 @@ mod tests {
         e.render(&comp, 0.0, &inputs(0.0), None);
         let m = mean(&e.read_target(e.output()));
         assert!(m[0] < 1.0 && m[1] < 1.0 && (m[2] - 127.5).abs() < 3.0, "silence: {m:?}");
+        set_library(EffectLibrary::builtin());
+    }
+
+    #[test]
+    fn audio_detail_reaches_shaders() {
+        use openvj_core::{AudioDetail, EffectLibrary, EffectType, MusicalKey, isf::EffectDef, set_library};
+        let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut e) = engine(32, 32) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        // Red: kick; green: the A pitch class; blue: the key's place on the wheel; alpha is
+        // unused. A second shader checks the bands, shape and Ghost Arcade's centroid.
+        let shaders = [
+            ("detail_a", "gl_FragColor = vec4(AUDIO_EVENTS.x, AUDIO_CHROMA2.y, AUDIO_KEY.w, 1.0);"),
+            ("detail_b", "gl_FragColor = vec4(AUDIO_BANDS_LO.x, AUDIO_BANDS_HI.z, audioSpectralCentroid, 1.0);"),
+            ("detail_c", "gl_FragColor = vec4(AUDIO_KEY.x, AUDIO_KEY.y, AUDIO_EVENTS.w, 1.0);"),
+        ];
+        let types = shaders
+            .iter()
+            .map(|(id, body)| {
+                let def = EffectDef::parse(&format!("/*{{ \"INPUTS\": [] }}*/ void main() {{ {body} }}"), id).unwrap();
+                check_effect(&def).unwrap();
+                std::sync::Arc::new(EffectType::new(def, None))
+            })
+            .collect();
+        set_library(EffectLibrary::with(Vec::new(), Vec::new()).with_generators(types));
+        let mut i = inputs(0.0);
+        let mut chroma = [0.0; 12];
+        chroma[9] = 1.0;
+        i.detail = AudioDetail {
+            bands: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5],
+            kick: 1.0,
+            brightness: 0.25,
+            chroma,
+            note: 6,
+            key: Some(MusicalKey { tonic: 9, minor: true }),
+            key_confidence: 0.8,
+            ..Default::default()
+        };
+        let expect = [[255.0, 255.0, 255.0 * 7.0 / 12.0], [255.0, 127.5, 63.75], [191.25, 255.0, 127.5]];
+        for ((id, _), want) in shaders.iter().zip(expect) {
+            let mut comp = Composition::new(32, 32, 1, 1);
+            comp.set_clip(0, 0, ClipSource::isf(id)).unwrap();
+            comp.trigger(0, 0, 0.0);
+            e.render(&comp, 0.0, &i, None);
+            let m = mean(&e.read_target(e.output()));
+            for c in 0..3 {
+                assert!((m[c] - want[c]).abs() < 3.0, "{id}: {m:?}, expected {want:?}");
+            }
+            e.render(&comp, 0.0, &inputs(0.0), None);
+            let m = mean(&e.read_target(e.output()));
+            assert!(m[0] < 1.0 && m[1] < 1.0 && m[2] < 1.0, "{id} in silence: {m:?}");
+        }
         set_library(EffectLibrary::builtin());
     }
 

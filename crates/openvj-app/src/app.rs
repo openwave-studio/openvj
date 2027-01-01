@@ -13,11 +13,11 @@ use std::time::Instant;
 use openvj_audio::{Analyzer, AudioInput};
 use openvj_core::milkdrop::milk_library;
 use openvj_core::{
-    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource, ClipTransition,
-    ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef,
-    MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs,
-    ModSource, Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo,
-    TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
+    AudioDetail, AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource,
+    ClipTransition, ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef,
+    FINE_BAND_COUNT, LayerRef, MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect,
+    MidiMessage, MidiTarget, ModInputs, ModSource, Modulation, MusicalKey, Param, ParamRef, PlayMode, Playing,
+    RouterInput, SYNC_BEATS, Span, TapTempo, TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
 };
 use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
@@ -52,6 +52,7 @@ mod mapping_ui;
 pub use mapping_ui::ScreenOutputs;
 
 const _: () = assert!(BAND_COUNT == openvj_audio::BAND_COUNT, "core and audio band counts differ");
+const _: () = assert!(FINE_BAND_COUNT == openvj_audio::FINE_BAND_COUNT, "core and audio narrow band counts differ");
 
 /// Where a parameter lives; must match `Scope` in state.slint. Parameters are addressed
 /// as (scope, owner, index): the owner is an effect index for the fx scopes and a layer
@@ -625,6 +626,7 @@ impl App {
         let names = ui.global::<ModNames>();
         let sources: Vec<SharedString> = ModSource::ALL.iter().map(|s| s.name().into()).collect();
         names.set_sources(ModelRc::new(VecModel::from(sources)));
+        names.set_first_detail(ModSource::FIRST_DETAIL as i32);
         names.set_first_tempo(ModSource::FIRST_TEMPO as i32);
         let rates: Vec<SharedString> = RATE_LABELS.iter().map(|r| (*r).into()).collect();
         names.set_rates(ModelRc::new(VecModel::from(rates)));
@@ -1415,12 +1417,28 @@ impl App {
             presence: f.presence,
             clock: f.clock,
         };
+        let d = l.detail;
+        let detail = AudioDetail {
+            bands: d.bands,
+            kick: d.kick,
+            onset: d.onset,
+            flux: d.flux,
+            brightness: d.brightness,
+            noisiness: d.noisiness,
+            rolloff: d.rolloff,
+            bandwidth: d.bandwidth,
+            chroma: d.chroma,
+            note: d.note,
+            key: d.key.map(|k| MusicalKey { tonic: k.tonic, minor: k.minor }),
+            key_confidence: d.key_confidence,
+        };
         ModInputs {
             beat,
             bands: l.bands,
             band_signals: l.band_features.map(signal),
             overall: signal(l.overall),
             launch_beat: 0.0,
+            detail,
         }
     }
 
@@ -1435,6 +1453,12 @@ impl App {
             }
         }
         levels.set_level(self.analyzer.levels().level);
+        levels.set_kick(inputs.detail.kick);
+        levels.set_onset(inputs.detail.onset);
+        let key = inputs.detail.key.filter(|_| self.audio.is_some()).map(MusicalKey::label).unwrap_or_default();
+        if levels.get_key() != key.as_str() {
+            levels.set_key(key.into());
+        }
 
         self.sync_pools(ui);
         self.sync_links(ui);
