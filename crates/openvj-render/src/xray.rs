@@ -11,8 +11,10 @@
 use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
+use openvj_core::ClipId;
 use openvj_core::xray::{HEAD_CENTRE, HeadFit, JAW_PIVOT, JAW_SWING, XrayFrame};
-use openvj_core::{ClipId, Effect, ModInputs};
+
+use crate::visual::{FrameCx, Visual, VisualIo};
 use wgpu::util::DeviceExt;
 
 use super::{CustomStep, Draw, Engine, HDR, Pass, TRANSPARENT, Target, UNIFORM_STRIDE, Uniforms};
@@ -407,7 +409,7 @@ impl Engine {
 
     /// Why X-Ray can't draw (its data files didn't load), once it has been tried.
     pub fn xray_error(&self) -> Option<&str> {
-        self.xray.as_ref()?.as_ref().err().map(String::as_str)
+        self.assets.xray.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Names the clip whose picture the effects drawn next work on, so X-Ray finds its head.
@@ -419,34 +421,34 @@ impl Engine {
             Some((head, super::cover_scale(m.width, m.height, target.width, target.height)))
         });
     }
+}
 
-    /// The pass that draws an X-Ray effect over `src`, into a scratch target. `None` (the
-    /// effect is skipped) without a head, or when the data files are missing.
-    pub(super) fn xray_pass(
-        &mut self,
-        passes: &mut Vec<Pass>,
-        scratch: &[Target; 3],
-        fx: &Effect,
-        src: &Target,
-        inputs: &ModInputs,
-    ) -> Option<Target> {
-        let (head, cover) = self.head_now?;
+/// The X-Ray effect on one picture. It keeps nothing between frames; its meshes and
+/// pipelines are shared ([`Assets::xray`]).
+pub(crate) struct XrayVisual;
+
+impl Visual for XrayVisual {
+    /// Draws the anatomy over `io.src` into a leased picture. `None` (the effect is
+    /// skipped) without a head, or when the data files are missing.
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let VisualIo { src, fx, inputs, .. } = *io;
+        let (head, cover) = io.head?;
         if src.format != HDR {
             return None;
         }
-        if self.xray.is_none() {
+        if cx.assets.xray.is_none() {
             let loaded = openvj_core::xray::assets_dir()
                 .ok_or_else(|| "openVJ's assets folder is missing".to_owned())
                 .and_then(|dir| read_meshes(&dir.join("anatomy")))
-                .map(|data| Xray::new(&self.device, &data));
+                .map(|data| Xray::new(&cx.gpu.device, &data));
             if let Err(e) = &loaded {
                 eprintln!("openVJ: X-Ray can't load its anatomy models: {e}");
             }
-            self.xray = Some(loaded);
+            cx.assets.xray = Some(loaded);
         }
-        let xray = self.xray.as_mut()?.as_mut().ok()?;
+        let xray = cx.assets.xray.as_mut()?.as_mut().ok()?;
         let frame = XrayFrame::new(&fx.values(inputs), inputs);
-        let target = scratch.iter().find(|t| t.id != src.id)?.clone();
+        let target = cx.pool.lease(&cx.gpu.device, src.width, src.height, HDR);
 
         let fitted = scale_around(frame.size, [0.0; 3]);
         let swollen = then(fitted, scale_around(frame.swell, HEAD_CENTRE));
@@ -488,8 +490,8 @@ impl Engine {
             layer(Kind::Glow, "cerebrum", swollen, CEREBRUM, 1.0, share * 0.36, false);
             layer(Kind::Glow, "hindbrain", swollen, HINDBRAIN, 1.0, share * 0.6, false);
         }
-        let step = xray.step(&self.device, &self.queue, &self.sampler, &src.view, &target.view, draws);
-        passes.push(Pass {
+        let step = xray.step(&cx.gpu.device, &cx.gpu.queue, &cx.gpu.sampler, &src.view, &target.view, draws);
+        cx.passes.push(Pass {
             draw: Draw::Custom(step),
             target: target.view.clone(),
             format: target.format,

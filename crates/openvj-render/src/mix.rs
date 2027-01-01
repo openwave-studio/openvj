@@ -23,7 +23,7 @@ impl Engine {
         let full =
             full || self.milk.get(&clip.id).is_some_and(|m| m.full && now - m.last_full < milkdrop::FULL_HOLD_SECS);
         if self.milk.get(&clip.id).is_none_or(|m| !m.fits(size, full, rate)) {
-            match MilkClip::new(&self.device, &self.queue, size, full, rate) {
+            match MilkClip::new(&self.gpu.device, &self.gpu.queue, size, full, rate) {
                 Ok(m) => {
                     self.milk.insert(clip.id, m);
                 }
@@ -94,7 +94,6 @@ impl Engine {
     pub(crate) fn clip_passes(
         &mut self,
         passes: &mut Vec<Pass>,
-        scratch: &[Target; 3],
         clip: &Clip,
         time: f64,
         inputs: &ModInputs,
@@ -124,24 +123,20 @@ impl Engine {
             return;
         }
         let key = generator.uid ^ (slot << 56);
-        let blank = self.blank.clone();
+        let blank = self.gpu.blank.clone();
         // ISF pipelines draw in HDR; LDR targets (preview, thumbnails) get a same-size HDR
         // stand-in and a copy.
         let dst = if target.format == HDR {
             target.clone()
         } else {
-            let device = &self.device;
-            let size = (target.width, target.height);
-            self.hdr_stand_ins
-                .entry(size)
-                .or_insert_with(|| Target::new(device, "isf stand-in", size.0, size.1, HDR))
-                .clone()
+            self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
         };
-        match self.isf_passes(passes, scratch, generator, key, &blank, Some(&dst), time, inputs) {
+        match self.run_visual(passes, generator, key, &blank, Some(&dst), time, inputs) {
             Some(out) if out.id != target.id => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
             Some(_) => {}
             None => passes.push(Pass::clear(target, TRANSPARENT)),
         }
+        self.pool.release(&dst);
     }
 
     /// Keeps a route texture for every input a playing (or previewed) Layer Router clip
@@ -163,7 +158,7 @@ impl Engine {
         let size = self.size();
         self.routes.retain(|input, t| wanted.contains(input) && (t.width, t.height) == size);
         for input in wanted {
-            let device = &self.device;
+            let device = &self.gpu.device;
             self.routes.entry(input).or_insert_with(|| Target::new(device, "layer router", size.0, size.1, HDR));
         }
     }
@@ -199,34 +194,62 @@ impl Engine {
         Pass::builtin(Some(Pipeline::Blend), target, TRANSPARENT, u, Some(a.view.clone()), Some(b.view.clone()))
     }
 
+    /// Records one frame of the visual `fx` names: the instance `key`, made on first use and
+    /// kept while it is used every frame. See [`visual::Visual::record`] for the result.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_visual(
+        &mut self,
+        passes: &mut Vec<Pass>,
+        fx: &Effect,
+        key: u64,
+        src: &Target,
+        dst: Option<&Target>,
+        time: f64,
+        inputs: &ModInputs,
+    ) -> Option<Target> {
+        self.fx_seen.insert(key);
+        let visual = self.instances.entry(key).or_insert_with(|| visual::make(fx));
+        let mut cx = visual::FrameCx {
+            gpu: &self.gpu,
+            assets: &mut self.assets,
+            pool: &mut self.pool,
+            passes,
+            spectrum: &self.spectrum_view,
+            shadertoy_audio: &self.shadertoy_audio_view,
+        };
+        visual.record(&mut cx, &visual::VisualIo { src, dst, fx, time, inputs, head: self.head_now })
+    }
+
     /// Runs `src` through the enabled effects of a chain and returns the target holding the
     /// result. Effects that are missing or don't compile pass their input through.
+    ///
+    /// The chain takes over `src`: if it was leased from the pool it is released once an
+    /// effect has read it. The result may be leased too; the caller releases it once its
+    /// own pass has read it ([`pool::Pool::release`] ignores pictures that aren't leased).
     pub(crate) fn effect_chain(
         &mut self,
         passes: &mut Vec<Pass>,
-        scratch: &[Target; 3],
         mut src: Target,
         chain: &[Effect],
         now: f64,
         inputs: &ModInputs,
     ) -> Target {
-        let free = |avoid: &[&Target]| scratch.iter().find(|t| avoid.iter().all(|a| a.id != t.id)).unwrap().clone();
         for fx in chain.iter().filter(|fx| fx.enabled) {
-            let out = if fx.kind == openvj_core::xray::XRAY_ID {
-                // Drawn natively; without a tracked head the picture passes through.
-                self.xray_pass(passes, scratch, fx, &src, inputs)
-            } else {
-                self.isf_passes(passes, scratch, fx, fx.uid, &src, None, now, inputs)
-            };
+            let out = self.run_visual(passes, fx, fx.uid, &src, None, now, inputs);
             let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
-            src = if mix >= 0.999 {
+            let next = if mix >= 0.999 {
                 out
             } else {
-                let dst = free(&[&src, &out]);
+                let dst = self.pool.lease(&self.gpu.device, src.width, src.height, HDR);
                 passes.push(Self::blend_pass(&dst, &src, &out, MODE_MIX, mix));
+                self.pool.release(&out);
                 dst
             };
+            if next.id != src.id {
+                self.pool.release(&src);
+            }
+            src = next;
         }
         src
     }
@@ -246,17 +269,18 @@ impl Engine {
         preview: Option<ClipId>,
         slot: u64,
     ) {
-        self.clip_passes(passes, &t.fx, clip, time, inputs, target, slot);
+        self.clip_passes(passes, clip, time, inputs, target, slot);
         if clip_has_fx(clip) {
             self.heads_of(Some(clip.id), target);
             let mut src = target.clone();
             if !clip.transform.is_noop() {
-                src = self.effect_chain(passes, &t.fx, src, std::slice::from_ref(&clip.transform), now, inputs);
+                src = self.effect_chain(passes, src, std::slice::from_ref(&clip.transform), now, inputs);
             }
-            src = self.effect_chain(passes, &t.fx, src, &clip.effects, now, inputs);
+            src = self.effect_chain(passes, src, &clip.effects, now, inputs);
             self.heads_of(None, target);
             if src.id != target.id {
                 passes.push(Self::blend_pass(target, &src, &src, MODE_MIX, 0.0));
+                self.pool.release(&src);
             }
         }
         if preview == Some(clip.id) && !self.previewed {
@@ -266,8 +290,7 @@ impl Engine {
     }
 
     /// Draws a layer's media overlay over `src`, through its colour look, and returns the
-    /// target holding the result. Uses its own scratch targets, so `src` (which may be an
-    /// effect scratch) is never overwritten.
+    /// leased picture holding the result. Takes over `src`, as an effect chain does.
     pub(crate) fn draw_overlay(
         &mut self,
         passes: &mut Vec<Pass>,
@@ -279,13 +302,8 @@ impl Engine {
     ) -> Target {
         let Some(m) = self.media.get(&ov.clip.id) else { return src };
         let (mode, crop, view, chroma, size) = (m.mode, m.crop, m.view.clone(), m.chroma.clone(), (m.width, m.height));
-        if self.overlay_targets.is_none() {
-            let (w, h) = (t.comp[0].width, t.comp[0].height);
-            let hdr = |label| Target::new(&self.device, label, w, h, HDR);
-            self.overlay_targets = Some([hdr("overlay 0"), hdr("overlay 1"), hdr("overlay 2")]);
-        }
-        let o = self.overlay_targets.clone().expect("overlay targets just made");
-        let target = &o[0];
+        let (w, h) = (t.comp[0].width, t.comp[0].height);
+        let target = &self.pool.lease(&self.gpu.device, w, h, HDR);
         let u = Uniforms {
             res: [target.width as f32, target.height as f32],
             uv_scale: ov.uv_scale(cover_scale(size.0, size.1, target.width, target.height), ov.scale.eval(inputs)),
@@ -296,10 +314,12 @@ impl Engine {
         passes.push(Pass::builtin(Some(Pipeline::Media), target, TRANSPARENT, u, Some(view), chroma));
         let mut top = target.clone();
         if !ov.look.is_noop() {
-            top = self.effect_chain(passes, &o, top, std::slice::from_ref(&ov.look), now, inputs);
+            top = self.effect_chain(passes, top, std::slice::from_ref(&ov.look), now, inputs);
         }
-        let dst = o.iter().find(|x| x.id != top.id).expect("three overlay targets").clone();
+        let dst = self.pool.lease(&self.gpu.device, w, h, HDR);
         passes.push(Self::blend_pass(&dst, &src, &top, ov.blend.shader_id(), ov.amount.eval(inputs).clamp(0.0, 1.0)));
+        self.pool.release(&top);
+        self.pool.release(&src);
         dst
     }
 
@@ -318,7 +338,7 @@ impl Engine {
         inputs: &ModInputs,
     ) -> usize {
         let Some(g) = comp.groups.get(group) else { return cur };
-        let src = self.effect_chain(passes, &t.fx, t.group[slot].clone(), &g.effects, now, inputs);
+        let src = self.effect_chain(passes, t.group[slot].clone(), &g.effects, now, inputs);
         self.write_route(passes, RouterInput::Group(group), &src);
         self.write_shared(passes, Shared::Group(group), &src);
         passes.push(Self::comp_blend_pass(
@@ -328,9 +348,18 @@ impl Engine {
             g.blend.shader_id(),
             g.opacity_value(inputs),
         ));
+        self.pool.release(&src);
         1 - cur
     }
 
+    /// Renders one frame.
+    ///
+    /// * `now`: composition clock in seconds (the same clock used to trigger clips).
+    /// * `inputs`: beat position and audio levels that drive modulated parameters.
+    /// * `preview`: a clip to render on its own into [`Engine::preview`].
+    ///
+    /// Every generator and live input clip in `comp` also refreshes its live thumbnail,
+    /// at most every [`THUMB_INTERVAL`] (and right away when one is new).
     pub fn render(&mut self, comp: &Composition, now: f64, inputs: &ModInputs, preview: Option<ClipId>) {
         // An auditioned library item takes the Preview from the selected clip.
         let preview = if self.audition.is_some() { None } else { preview };
@@ -409,19 +438,19 @@ impl Engine {
             };
             let mut src = src.clone();
             if !layer.transform.is_noop() {
-                src = self.effect_chain(&mut passes, &t.fx, src, std::slice::from_ref(&layer.transform), now, inputs);
+                src = self.effect_chain(&mut passes, src, std::slice::from_ref(&layer.transform), now, inputs);
             }
             // A layer's X-Ray follows the head of the clip it is showing.
             let showing = incoming.or(outgoing).map(|(clip, _)| clip.id);
             self.heads_of(showing, &t.clip_a);
-            let mut src = self.effect_chain(&mut passes, &t.fx, src, &layer.effects, now, inputs);
+            let mut src = self.effect_chain(&mut passes, src, &layer.effects, now, inputs);
             self.heads_of(None, &t.clip_a);
             if let Some(ov) = layer.overlay.as_ref().filter(|o| o.visible()) {
                 src = self.draw_overlay(&mut passes, &t, ov, src, now, inputs);
             }
             // META (Synthesis): one pass, only when something is set.
             if !layer.look.is_noop() {
-                src = self.effect_chain(&mut passes, &t.fx, src, std::slice::from_ref(&layer.look), now, inputs);
+                src = self.effect_chain(&mut passes, src, std::slice::from_ref(&layer.look), now, inputs);
             }
             let src = &src;
             self.write_route(&mut passes, RouterInput::Layer(layer_index), src);
@@ -437,6 +466,7 @@ impl Engine {
                     cur = 1 - cur;
                 }
             }
+            self.pool.release(src);
         }
         if let Some((g, slot)) = open {
             cur = self.close_group(&mut passes, &t, comp, g, slot, cur, now, inputs);
@@ -446,9 +476,10 @@ impl Engine {
                 passes.push(Pass::clear(route, TRANSPARENT));
             }
         }
-        let mixed = self.effect_chain(&mut passes, &t.fx, t.comp[cur].clone(), &comp.effects, now, inputs);
+        let mixed = self.effect_chain(&mut passes, t.comp[cur].clone(), &comp.effects, now, inputs);
         self.write_route(&mut passes, RouterInput::Composition, &mixed);
         passes.push(Self::blend_pass(&t.output, &mixed, &mixed, MODE_MASTER, comp.master_value(inputs)));
+        self.pool.release(&mixed);
         self.write_shared(&mut passes, Shared::Output, &t.output);
         // A clip that is on screen was copied into the preview, with its effects, as it was
         // drawn. Any other previewed clip is drawn here, through its own effects.
@@ -466,7 +497,7 @@ impl Engine {
                         self.draw_clip(&mut passes, &t, clip, time, &t.clip_a, now, inputs, None, 1);
                         passes.push(Self::blend_pass(&t.preview, &t.clip_a, &t.clip_a, MODE_MIX, 0.0));
                     } else {
-                        self.clip_passes(&mut passes, &t.fx, clip, time, inputs, &t.preview, 1);
+                        self.clip_passes(&mut passes, clip, time, inputs, &t.preview, 1);
                     }
                 }
                 None => passes.push(Pass::clear(&t.preview, wgpu::Color::BLACK)),
@@ -476,12 +507,12 @@ impl Engine {
         for clip in comp.all_clips().filter(|_| refresh_thumbs) {
             if let Some(thumb) = self.thumbs.get(&clip.id).cloned() {
                 let time = clip_time(comp, clip, now, inputs.beat);
-                self.clip_passes(&mut passes, &t.fx, clip, time, inputs, &thumb, 2);
+                self.clip_passes(&mut passes, clip, time, inputs, &thumb, 2);
             }
         }
         // Effects and generators that didn't run this frame lose their feedback buffers.
         let seen = std::mem::take(&mut self.fx_seen);
-        self.fx_state.retain(|uid, _| seen.contains(uid));
+        self.instances.retain(|uid, _| seen.contains(uid));
         // MilkDrop engines live as long as their clip plays a preset.
         let job = self.thumbnails.job_clip();
         let audition = self.audition.as_ref().map(|(c, _)| c.id);

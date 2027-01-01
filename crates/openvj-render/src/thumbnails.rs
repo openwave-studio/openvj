@@ -149,7 +149,7 @@ impl Engine {
     /// Thumbnails finished since the last call. Never blocks.
     pub fn take_thumbnails(&mut self) -> Vec<Thumbnail> {
         if !self.thumbnails.readbacks.is_empty() {
-            let _ = self.device.poll(wgpu::PollType::Poll);
+            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         }
         let (w, h) = LIBRARY_THUMB_SIZE;
         let mut still = Vec::new();
@@ -169,7 +169,7 @@ impl Engine {
     }
 
     fn thumb_target(&mut self) -> Target {
-        let device = &self.device;
+        let device = &self.gpu.device;
         let (w, h) = LIBRARY_THUMB_SIZE;
         self.thumbnails.target.get_or_insert_with(|| Target::new(device, "library thumb", w, h, LDR)).clone()
     }
@@ -203,13 +203,14 @@ impl Engine {
         let inputs = synthetic_inputs(time);
         let live_pcm = std::mem::replace(&mut self.pcm, synthetic_pcm(time, self.pcm_rate));
         let drawn = passes.len();
-        self.clip_passes(passes, &t.fx, &clip, time, &inputs, &target, 3);
+        self.clip_passes(passes, &clip, time, &inputs, &target, 3);
         self.pcm = live_pcm;
         let showed = !matches!(passes.last(), Some(p) if passes.len() == drawn + 1 && matches!(p.draw, Draw::Clear));
         if !clip.effects.is_empty() {
-            let out = self.effect_chain(passes, &t.fx, target.clone(), &clip.effects, time, &inputs);
+            let out = self.effect_chain(passes, target.clone(), &clip.effects, time, &inputs);
             if out.id != target.id {
                 passes.push(Self::blend_pass(&target, &out, &out, MODE_MIX, 0.0));
+                self.pool.release(&out);
             }
         }
         let mut job = job;
@@ -234,13 +235,13 @@ impl Engine {
     pub(crate) fn thumbnail_readback(&mut self, key: String) {
         let target = self.thumb_target();
         let (w, h) = (target.width, target.height);
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("library thumb readback"),
             size: (w * 4 * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             target.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -250,7 +251,7 @@ impl Engine {
             },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([encoder.finish()]);
+        self.gpu.queue.submit([encoder.finish()]);
         let ready = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
         let (r, f) = (ready.clone(), failed.clone());
