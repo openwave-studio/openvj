@@ -43,4 +43,4 @@ The points other changes read stay reachable in the new loop: a layer's picture 
 
 ## Open questions
 
-- **Resolution on effects too?** This proposal puts the Resolution choice on generator clips only. An effect at half size softens the picture under it, so I'd leave effects at full size unless the maintainer wants the choice there as well.
+None open. The Resolution choice is on generator clips only for now (an effect at half size softens the picture under it); it can be extended to effects later if the maintainer wants it.
