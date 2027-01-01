@@ -7,7 +7,7 @@
 // To add a page: add its name (and search words) to `pages`, an icon to PageIcon,
 // and an `if root.page == N` block in the page area.
 import { Theme, CloseIcon } from "theme.slint";
-import { Scope, ParamData } from "state.slint";
+import { Scope, ParamData, SyphonOutputData } from "state.slint";
 import { BlendPicker, BandMeters, ModParam, FlatButton } from "controls.slint";
 import { LineEdit } from "std-widgets.slint";
 import { Shadertoy } from "shadertoy.slint";
@@ -286,6 +286,7 @@ export component SettingsOverlay inherits Rectangle {
     in property <bool> syphon-on;
     in property <bool> syphon-receiving;
     in property <string> syphon-error;
+    in property <[SyphonOutputData]> syphon-outputs;
     // Media.
     in property <string> media-folder;
     in property <int> missing-media;
@@ -613,11 +614,41 @@ export component SettingsOverlay inherits Rectangle {
                                     : root.syphon-error != "" ? "Syphon couldn't start: " + root.syphon-error
                                     : !root.syphon-on ? "Off. Other apps can't see openVJ."
                                     : root.syphon-receiving ? "An app is receiving the composition now."
-                                    : "Other Syphon apps can pick openVJ as a source. Nothing is sent until one does.";
+                                    : "Other Syphon apps can pick openVJ as a source. Nothing is sent until one does. To send a layer or group on its own, right-click it and choose Send to Syphon.";
                                 Switch {
                                     on: root.syphon-on;
                                     enabled: root.syphon-available;
                                     toggled => { root.syphon-toggle(); }
+                                }
+                            }
+                            // Every output other apps can pick, once a layer or group is sent too.
+                            if root.syphon-outputs.length > 1: VerticalLayout {
+                                padding-top: 8px;
+                                spacing: 4px;
+                                for o in root.syphon-outputs: HorizontalLayout {
+                                    height: 18px;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        background: o.receiving ? Theme.accent : Theme.text-faint;
+                                    }
+                                    Text {
+                                        text: o.name;
+                                        color: Theme.text;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: o.receiving ? "An app is receiving it" : "Nobody is receiving it";
+                                        color: Theme.text-dim;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }

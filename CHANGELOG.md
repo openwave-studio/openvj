@@ -23,6 +23,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 - A **Noise loop** tempo shape in the map menu: a smooth, irregular movement that repeats exactly every cycle, so it loops on the phrase.
 
+### Output
+
+- **Syphon outputs for layers and groups**: right-click a layer or group and choose **Send to Syphon**, and other apps can pick "openVJ - Layer 2" next to the mix. The picture is the layer with its effects and transparency, before its fader, so a hidden layer can feed another app. Nothing is sent until an app connects.
+
 ### Performance
 
 - Click the fps readout in the status bar to record frame times, and click it again to save a report in `~/Documents/openVJ/Performance`: how evenly frames come out, how much of each frame goes to the visuals and how much to the interface, and the longest stalls.

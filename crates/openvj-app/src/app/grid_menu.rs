@@ -35,6 +35,8 @@ pub struct MenuState {
     pub can_remove: bool,
     /// Palette colour (1-based), 0 for none.
     pub color: i32,
+    /// The layer or group is sent as its own Syphon output.
+    pub syphon: bool,
 }
 
 fn index(i: i32) -> Option<usize> {
@@ -75,8 +77,12 @@ impl App {
                 can_down: self.layer_move_target(a, false).is_some(),
                 can_remove: self.comp.layers.len() > 1,
                 color: color(self.comp.layers.get(a).and_then(|l| l.color)),
+                syphon: self.comp.layers.get(a).is_some_and(|l| l.syphon),
                 ..Default::default()
             },
+            kind::GROUP => {
+                MenuState { syphon: self.comp.groups.get(a).is_some_and(|g| g.syphon), ..Default::default() }
+            }
             kind::COLUMN => MenuState {
                 can_remove: self.comp.columns.len() > 1,
                 color: color(self.comp.columns.get(a).and_then(|c| c.color)),
@@ -96,6 +102,12 @@ impl App {
                 }
             }
             kind::LAYER if a < self.comp.layers.len() => self.layer_action(a, action),
+            kind::GROUP if a < self.comp.groups.len() && action == "syphon" => {
+                let group = &mut self.comp.groups[a];
+                group.syphon = !group.syphon;
+                let (name, on) = (group.name.clone(), group.syphon);
+                self.syphon_sent_status(&name, on);
+            }
             kind::GROUP if a < self.comp.groups.len() && action == "ungroup" => {
                 if let Some(&top) = self.comp.group_members(a).last() {
                     self.selected_layer = top;
@@ -175,6 +187,15 @@ impl App {
         }
     }
 
+    /// Says what Send to Syphon just did to a layer or group.
+    fn syphon_sent_status(&mut self, name: &str, on: bool) {
+        self.set_status(match (on, self.syphon_out.is_enabled()) {
+            (true, true) => format!("Sending {name} to Syphon: other apps can pick \"openVJ - {name}\""),
+            (true, false) => format!("{name} will be sent once Syphon output is on in Settings"),
+            (false, _) => format!("Stopped sending {name} to Syphon"),
+        });
+    }
+
     fn layer_action(&mut self, layer: usize, action: &str) {
         let name = self.comp.layers[layer].name.clone();
         match action {
@@ -225,6 +246,11 @@ impl App {
             "remove" => {
                 self.selected_layer = layer;
                 self.remove_layer();
+            }
+            "syphon" => {
+                let on = !self.comp.layers[layer].syphon;
+                self.comp.layers[layer].syphon = on;
+                self.syphon_sent_status(&name, on);
             }
             _ => {}
         }

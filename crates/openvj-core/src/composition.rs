@@ -656,6 +656,9 @@ pub struct LayerGroup {
     /// The group's layers are hidden in the clip grid. View state: saved, not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
     pub folded: bool,
+    /// Sent to other apps as its own Syphon output, before the group's fader and blend.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub syphon: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -673,6 +676,7 @@ impl LayerGroup {
             solo: false,
             effects: Vec::new(),
             folded: false,
+            syphon: false,
         }
     }
 
@@ -885,6 +889,9 @@ pub struct Layer {
     /// A colour from the grid menu's palette (1-based).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+    /// Sent to other apps as its own Syphon output, before the layer's fader and blend.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub syphon: bool,
     /// One slot per composition column.
     pub clips: Vec<Option<Clip>>,
     #[serde(skip)]
@@ -937,6 +944,7 @@ impl Layer {
             crossfade: CrossfadeSide::None,
             volume_db: 0.0,
             folded: false,
+            syphon: false,
             color: None,
             clips: vec![None; columns],
             active: None,
@@ -1575,6 +1583,8 @@ impl Composition {
         let copy = Layer {
             name: format!("{} copy", src.name),
             solo: false,
+            // The copy isn't sent to Syphon until asked.
+            syphon: false,
             transform: src.transform.duplicate(),
             effects: src.effects.iter().map(Effect::duplicate).collect(),
             look: src.look.duplicate(),
@@ -2637,6 +2647,26 @@ mod tests {
         c.groups[g].folded = true;
         let back: Composition = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert!(back.layers[0].folded && back.groups[g].folded && !back.layers[1].folded);
+    }
+
+    #[test]
+    fn syphon_outputs_are_saved_and_follow_their_layer() {
+        let mut c = Composition::demo();
+        let g = c.group_layers(&[1, 2]).unwrap();
+        assert!(!serde_json::to_string(&c).unwrap().contains("syphon"), "not saved while off");
+        c.layers[0].syphon = true;
+        c.groups[g].syphon = true;
+        let mut back: Composition = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.layers[0].syphon && back.groups[g].syphon && !back.layers[1].syphon);
+
+        // A copy isn't sent until asked, and a moved layer stays sent.
+        let copy = back.duplicate_layer(0).unwrap();
+        assert!(back.layers[0].syphon && !back.layers[copy].syphon);
+        let name = back.layers[0].name.clone();
+        back.move_layer(0, copy);
+        let moved = back.layers.iter().find(|l| l.name == name).unwrap();
+        assert!(moved.syphon);
+        assert_eq!(back.layers.iter().filter(|l| l.syphon).count(), 1);
     }
 
     #[test]
