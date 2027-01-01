@@ -15,8 +15,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ### Effects
 
+- Two more bundled shader packs: **Vidvox** (196 ISF effects and generators from the collection VDMX ships, such as ASCII Art, Bad TV, VHS Glitch, halftones, Slit Scan and CRT masks) and **Gnomalab** (18 glitch effects: pixel sorting, datamosh, pixel melt, XOR corruption). They show up in Discover as not reviewed.
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.
 - **Effect presets** and **chain presets**, saved as `.ovjfx` files in `~/Documents/openVJ/Presets/Effects`.
+- Twelve analogue looks in a new **Retro** category, ported from Dmitry Kurash's [vhs-productions](https://github.com/dmitrykurash/vhs-productions) (MIT): **VHS Tape**, **CRT** (slot mask, aperture grille, portable set, deep scan lines or a monochrome monitor), **Weak Signal**, **Static**, **Vertical Roll**, **Sync Tear**, **Digital Glitch**, **Ordered Dither**, **Halftone**, **Thermal Camera**, **Colourizer** and **Lens Finish**.
 
 ### Generators
 

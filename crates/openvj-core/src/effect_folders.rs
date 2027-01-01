@@ -24,7 +24,7 @@ pub fn user_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Documents").join("openVJ").join("Effects"))
 }
 
-/// The shaders bundled with openVJ (the Ghost Arcade pack): `Contents/Resources/shaders` in
+/// The shaders bundled with openVJ (the Ghost Arcade, Vidvox and Gnomalab packs): `Contents/Resources/shaders` in
 /// the macOS app, `shaders` next to the executable elsewhere, or the repo's `shaders` folder
 /// when running from a checkout.
 pub fn bundled_dir() -> Option<PathBuf> {

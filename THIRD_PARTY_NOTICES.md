@@ -44,6 +44,27 @@ Creative Commons tracks the kick model was trained on are credited in
 [crates/openvj-audio/KICK_MODEL.md](crates/openvj-audio/KICK_MODEL.md). The key profiles are
 those of Faraldo et al. (2016), derived from annotated electronic music.
 
+## Vidvox and Gnomalab ISF shaders
+
+The 196 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
+[ISF-Files](https://github.com/Vidvox/ISF-Files) collection, © Vidvox and the ISF contributors.
+The 18 effects in [shaders/gnomalab](shaders/gnomalab) come from the
+[VDMX ISF Effects Suite](https://github.com/Gnomalab/VDMX-ISF-Effects-Suite), © 2026 Juan José
+Fernández Rivero (Gnomalab). Both are under the MIT licence. Each folder holds its licence and a
+NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. openVJ loads them at
+runtime as data files and doesn't change them.
+
+## Analogue looks from vhs-productions
+
+The VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, Digital Glitch, Ordered Dither,
+Halftone, Thermal Camera, Colourizer and Lens Finish effects (in
+[crates/openvj-core/effects](crates/openvj-core/effects)) are ported from the shaders of
+[vhs-productions](https://github.com/dmitrykurash/vhs-productions), © 2026 Dmitry Kurash, under the
+MIT licence, reproduced in
+[packaging/licenses/vhs-productions-LICENSE.txt](packaging/licenses/vhs-productions-LICENSE.txt).
+The editor they come from runs at <https://www.vhs.productions>. Their noise functions are Dave
+Hoskins' "Hash without Sine" (MIT, © 2014 David Hoskins).
+
 ## Fonts
 
 - **Inter Tabular**: [Inter](https://github.com/rsms/inter) by Rasmus Andersson, with tabular

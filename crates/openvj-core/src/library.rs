@@ -50,6 +50,29 @@ pub const PRESET_VERSION: u32 = 1;
 /// Largest number of bundled generators the first-launch starter set keeps.
 pub const STARTER_GENERATORS: usize = 30;
 
+/// The bundled pack whose effects, and one generator per category, start in My library.
+const STARTER_PACK: &str = "Ghost Arcade";
+
+/// Items of the other bundled packs (Vidvox, Gnomalab) that start in My library. The rest of
+/// those packs waits in Discover, so a fresh install isn't flooded.
+const STARTER_PICKS: &[&str] = &[
+    "isf:ASCII Art",
+    "isf:Bad TV",
+    "isf:CMYK Halftone",
+    "isf:Dither-Bayer",
+    "isf:God Rays",
+    "isf:Night Vision",
+    "isf:Slit Scan",
+    "isf:Toon",
+    "isf:VHS Glitch",
+    "isf:v002-CRT-Mask",
+    "isf:Gn  Pixort",
+    "isf:Gn Datamosh",
+    "isf:Gn Pixel Melt",
+    "isf:Gn Vandalizer",
+    "isf:Gn Vasulkas FX",
+];
+
 /// What an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -468,8 +491,9 @@ impl Library {
         self.items.iter().map(|i| i.pack.clone()).collect::<BTreeSet<_>>().into_iter().collect()
     }
 
-    /// First launch: keeps the built-ins, the bundled effects and one bundled generator per
-    /// category (at most [`STARTER_GENERATORS`]), so My library isn't empty. Runs once, and
+    /// First launch: keeps the built-ins, Ghost Arcade's effects and one of its generators per
+    /// category (at most [`STARTER_GENERATORS`]), and a few picks from the other bundled packs,
+    /// so My library isn't empty. Runs once, and
     /// only after a scan found bundled shaders; returns whether it ran.
     pub fn apply_starter_set(&mut self) -> bool {
         if self.file.starter_set || !self.items.iter().any(|i| i.bundled && i.pack != BUILTIN_PACK) {
@@ -498,11 +522,18 @@ fn matches_words(item: &Item, entry: Option<&Entry>, words: &[String]) -> bool {
 
 /// The first-launch picks (see [`Library::apply_starter_set`]).
 fn starter_set(items: &[Item]) -> Vec<&Item> {
-    let mut out: Vec<&Item> =
-        items.iter().filter(|i| i.bundled && (i.pack == BUILTIN_PACK || i.kind == Kind::Effect)).collect();
+    let mut out: Vec<&Item> = items
+        .iter()
+        .filter(|i| {
+            i.bundled
+                && (i.pack == BUILTIN_PACK
+                    || (i.kind == Kind::Effect && i.pack == STARTER_PACK)
+                    || STARTER_PICKS.contains(&i.id.as_str()))
+        })
+        .collect();
     let mut seen = HashSet::new();
     let mut gens: Vec<&Item> =
-        items.iter().filter(|i| i.bundled && i.pack != BUILTIN_PACK && i.kind == Kind::Generator).collect();
+        items.iter().filter(|i| i.bundled && i.pack == STARTER_PACK && i.kind == Kind::Generator).collect();
     gens.sort_by_cached_key(|i| (i.name.to_lowercase(), i.id.clone()));
     for g in gens {
         if seen.len() == STARTER_GENERATORS {
@@ -1114,7 +1145,15 @@ mod tests {
         }
         let mut fx = item("isf:glow", Kind::Effect, "Glow");
         fx.bundled = true;
+        fx.pack = "Ghost Arcade".into();
         items.push(fx);
+        // Other bundled packs: only the picks are kept.
+        for (id, name) in [("isf:Bad TV", "Bad TV"), ("isf:Zoom", "Zoom")] {
+            let mut i = item(id, Kind::Effect, name);
+            i.bundled = true;
+            i.pack = "Vidvox".into();
+            items.push(i);
+        }
         items.push(item("isf:mine", Kind::Generator, "Mine")); // user folder: not bundled
         let mut lib = Library::new(items, LibraryFile::default());
         lib.set_status("isf:c", Status::Unwanted); // a choice already made stays
@@ -1122,7 +1161,7 @@ mod tests {
         assert!(lib.apply_starter_set());
         let kept: Vec<_> =
             lib.items().iter().filter(|i| lib.status(&i.id) == Status::Kept).map(|i| i.id.as_str()).collect();
-        assert_eq!(kept, ["isf:a", "isf:d", "isf:glow", "gen:plasma"]);
+        assert_eq!(kept, ["isf:a", "isf:Bad TV", "isf:d", "isf:glow", "gen:plasma"]);
         assert_eq!(lib.status("isf:c"), Status::Unwanted);
         assert!(!lib.apply_starter_set(), "only once");
     }
@@ -1154,6 +1193,17 @@ mod tests {
             .filter(|i| i.pack == "Ghost Arcade" && i.kind == Kind::Generator && library.status(&i.id) == Status::Kept)
             .count();
         assert!((5..=STARTER_GENERATORS).contains(&kept_gens), "kept {kept_gens}");
+        // The other bundled packs are listed whole, but only the picks start in My library.
+        for pack in ["Vidvox", "Gnomalab"] {
+            let all: Vec<_> = library.items().iter().filter(|i| i.pack == pack).collect();
+            assert!(all.len() >= 18, "{pack}: found {}", all.len());
+            assert!(all.iter().all(|i| i.bundled));
+            let kept = all.iter().filter(|i| library.status(&i.id) == Status::Kept).count();
+            assert!((1..=10).contains(&kept), "{pack}: kept {kept}");
+        }
+        let picked = |id: &str| library.items().iter().any(|i| i.id == id);
+        let missing: Vec<_> = STARTER_PICKS.iter().filter(|id| !picked(id)).collect();
+        assert!(missing.is_empty(), "starter picks not bundled: {missing:?}");
     }
     #[test]
     fn presets_save_as_new_files_and_list_as_kept_items() {
