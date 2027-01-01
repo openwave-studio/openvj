@@ -6,8 +6,8 @@ Packs (see PACKS below):
     .glsl files that openVJ reads as they are
   - vidvox: the ISF collection VDMX ships (https://github.com/Vidvox/ISF-Files)
   - gnomalab: Gnomalab's VDMX ISF Effects Suite (https://github.com/Gnomalab/VDMX-ISF-Effects-Suite)
-  - fosfora: the pieces of fosfora that need no GPU particles (https://github.com/kevinraymond/fosfora),
-    .pfx files with WGSL shaders that openVJ reads as they are (MIT or Apache 2.0)
+  - fosfora: fosfora's pieces (https://github.com/kevinraymond/fosfora), .pfx files with WGSL
+    shaders that openVJ reads as they are (MIT or Apache 2.0); scaling its pictures needs Pillow
 
 Each pack gets its own folder, which is the pack's name in openVJ's library, with the
 upstream LICENSE and a NOTICE.md. Files are copied unchanged.
@@ -77,36 +77,75 @@ FOSFORA = {
     # Shared shader libraries every piece is compiled with, and the finish (bloom, tone map).
     "libs": ["noise", "palette", "sdf", "tonemap", "chronoflow", "overlay_lib"],
     "builtin": ["bloom_extract", "bloom_blur", "post_composite"],
+    # What the particle pieces are compiled with and drawn by (crates/openvj-particles).
+    "particle_libs": ["particle_lib", "hash", "lattice_uniforms", "volumetric_uniforms"],
+    "particle_builtin": [
+        "particle_sim",
+        "particle_render",
+        "particle_render_trail",
+        "particle_render_wboit",
+        "particle_prepare_indirect",
+        "particle_sort",
+        "particle_sort_keygen",
+        "wboit_composite",
+        "image_scatter",
+        "helix_sweep",
+    ],
+    "particle_builtin_globs": ["compute_raster_*", "spatial_hash_*", "lattice_*", "volumetric_*"],
+    # Pieces left out: Splat plays a Gaussian-splat scene it downloads.
+    "skip": ["splat"],
+    # Pictures some particle pieces are made of, scaled down to this many pixels a side.
+    "picture_size": 1024,
 }
 
 SHADERS = Path("shaders")
 
 
 def import_fosfora(src: Path) -> int:
-    """Copies the pieces that need no GPU particles into shaders/fosfora: `<name>.pfx` at
-    the top (so the folder is the pack), their shaders under shaders/."""
+    """Copies fosfora's pieces into shaders/fosfora: `<name>.pfx` at the top (so the folder
+    is the pack), their shaders under shaders/, the pictures they name under images/."""
     out = SHADERS / "fosfora"
     if out.exists():
         shutil.rmtree(out)
     (out / "shaders" / "lib").mkdir(parents=True)
     (out / "shaders" / "builtin").mkdir()
     commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    kept, waiting = {}, []
+    kept, waiting, pictures = {}, [], set()
+    shader_dir = src / "assets" / "shaders"
     for path in sorted((src / "assets" / "effects").glob("*.pfx")):
         pfx = json.loads(path.read_text())
         if pfx.get("hidden"):
             continue
-        if pfx.get("particles"):
+        if path.stem in FOSFORA["skip"]:
             waiting.append((path.name, pfx["name"]))
             continue
         shutil.copy(path, out / path.name)
         kept[out / path.name] = pfx
-        for shader in [p["shader"] for p in pfx.get("passes", [])] or [pfx["shader"]]:
-            shutil.copy(src / "assets" / "shaders" / shader, out / "shaders" / shader)
-    for lib in FOSFORA["libs"]:
-        shutil.copy(src / "assets" / "shaders" / "lib" / f"{lib}.wgsl", out / "shaders" / "lib")
-    for name in FOSFORA["builtin"]:
-        shutil.copy(src / "assets" / "shaders" / "builtin" / f"{name}.wgsl", out / "shaders" / "builtin")
+        shaders = [p["shader"] for p in pfx.get("passes", [])] or [pfx["shader"]]
+        # A particle section names its simulation and field shaders, and maybe pictures.
+        particles = pfx.get("particles") or {}
+        for part in (particles, particles.get("reaction_diffusion") or {}, particles.get("trail_field") or {}):
+            if part.get("compute_shader"):
+                shaders.append(part["compute_shader"])
+        for shader in shaders:
+            shutil.copy(shader_dir / shader, out / "shaders" / shader)
+        pictures |= set(re.findall(r'"(?:image:)?([^"/:]+\.(?:png|jpe?g))"', path.read_text()))
+    for lib in FOSFORA["libs"] + FOSFORA["particle_libs"]:
+        shutil.copy(shader_dir / "lib" / f"{lib}.wgsl", out / "shaders" / "lib")
+    builtin = [shader_dir / "builtin" / f"{name}.wgsl" for name in FOSFORA["builtin"] + FOSFORA["particle_builtin"]]
+    for pattern in FOSFORA["particle_builtin_globs"]:
+        builtin += sorted((shader_dir / "builtin").glob(f"{pattern}.wgsl"))
+    for path in builtin:
+        shutil.copy(path, out / "shaders" / "builtin")
+    if pictures:
+        from PIL import Image  # only this pack needs Pillow
+
+        (out / "images").mkdir()
+        size = FOSFORA["picture_size"]
+        for name in sorted(pictures):
+            picture = Image.open(src / "assets" / "images" / name)
+            picture.thumbnail((size, size), Image.LANCZOS)
+            picture.save(out / "images" / name, optimize=True)
     for licence in ("LICENSE-MIT", "LICENSE-APACHE"):
         shutil.copy(src / licence, out / licence)
 
@@ -135,10 +174,15 @@ def import_fosfora(src: Path) -> int:
         "(see LICENSE-MIT and LICENSE-APACHE in this folder). openVJ loads them at runtime as data",
         "files: each `.pfx` file here with the WGSL shaders it names in `shaders/`. `shaders/lib`",
         "holds fosfora's shared shader libraries and `shaders/builtin` its finish (bloom and the",
-        "final composite), which openVJ compiles in.",
+        "final composite) and the shaders of its particle system, which openVJ compiles in.",
+        "`images` holds the pictures some particle pieces are made of.",
         "",
-        "Imported with `scripts/import-isf-packs.py --only fosfora`. Files are unchanged; the",
-        "`.pfx` files sit in `assets/effects` and the shaders in `assets/shaders` upstream.",
+        "Imported with `scripts/import-isf-packs.py --only fosfora`. Files are unchanged, except",
+        f"the pictures, which are scaled down to {FOSFORA['picture_size']} pixels a side; the `.pfx` files sit in",
+        "`assets/effects`, the shaders in `assets/shaders` and the pictures in `assets/images` upstream.",
+        "",
+        "The Rust code that runs the particle pieces, `crates/openvj-particles` in openVJ's",
+        "source, is adapted from fosfora's own particle system under the same licence.",
         "",
         f"## Included ({len(kept)} pieces)",
         "",
@@ -147,13 +191,14 @@ def import_fosfora(src: Path) -> int:
     ]
     for p in sorted(kept):
         reads_under = any("@backdrop" in q.get("inputs", []) for q in kept[p].get("passes", []))
-        lines.append(f"| {p.name} | {kept[p]['name']} | {'effect' if reads_under else 'generator'} |")
-    lines += ["", f"## Waiting for GPU particles ({len(waiting)} pieces)", ""]
-    lines += [", ".join(name for _, name in waiting) + "."]
+        kind = "effect" if reads_under else "particles" if kept[p].get("particles") else "generator"
+        lines.append(f"| {p.name} | {kept[p]['name']} | {kind} |")
+    lines += ["", f"## Not included ({len(waiting)} pieces)", ""]
+    lines += [", ".join(name for _, name in waiting) + " (plays a Gaussian-splat scene that it downloads)."]
     lines += ["", f"## Left out: don't load in openVJ yet ({len(broken)} files)", ""]
     lines += [f"- `{p}`: {m}" for p, m in sorted(broken)]
     (out / "NOTICE.md").write_text("\n".join(lines) + "\n")
-    print(f"fosfora: {len(kept)} pieces in {out}, {len(waiting)} waiting for particles, {len(broken)} left out")
+    print(f"fosfora: {len(kept)} pieces in {out}, {len(waiting)} not included, {len(broken)} left out")
     return 0
 
 

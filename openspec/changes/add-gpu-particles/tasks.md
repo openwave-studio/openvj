@@ -10,7 +10,7 @@
 ## 2. In openVJ
 - [ ] 2.1 core: keep the `particles` section, its shaders and pictures; hot reload stamps
 - [ ] 2.2 render: FosforaVisual steps and draws a particle system; `@particles.velocity`; audio values
-- [ ] 2.3 Particles quality setting (core settings, engine setter, Settings → Video row)
+- [ ] 2.3 Particles quality setting (core settings, engine setter, Settings → Output row)
 
 ## 3. Ship the pieces
 - [ ] 3.1 Import script: the particle pieces, builtins, library and pictures at the pinned commit

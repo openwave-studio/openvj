@@ -195,7 +195,9 @@ fn particle_pieces_draw() {
         println!("{stem}: {} particles, {} alive, {lit} lit pixels", ps.max_particles, ps.alive_count);
         if bad > 0 {
             failed.push(format!("{stem}: {bad} values are not finite"));
-        } else if lit == 0 {
+        } else if lit == 0 && stem != "etch" {
+            // Etch keeps a particle alive only while its stylus passes, and the dark strokes
+            // build up in its background pass, which openvj-render's pack test draws.
             failed.push(format!("{stem}: draws nothing"));
         }
         drawn += 1;

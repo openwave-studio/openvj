@@ -10,7 +10,7 @@ The maintainer's effects plan (2027-01-01, step 6, approved) ends with fosfora's
 - The simulation extras single pieces need: a curl-noise flow field (Flux), neighbour search (Genesis, Murmur, Symbiosis), the force table of Symbiosis, a reaction-diffusion grid (Turing), a trail field (Polycephalum), order-independent transparency (Genesis), a particle velocity picture for later passes (Flux, Murmur), pictures as particle sources (Etch, Pegboard, Raster, Reliquary) and shape morphing (Morph).
 - The **3D pieces**: the eight Lattice cellular automata and Helix, which share fosfora's volume ray marcher.
 - The Fosfora pack grows from 25 to 57 pieces (58 with Splat, see Open questions). A particle piece is a generator clip like the others, with its settings, the Resolution setting and audio values.
-- A **Particles** quality setting (Low, Medium, High, Ultra as in fosfora: a multiplier on each piece's particle count), in Settings → Video, default High.
+- A **Particles** quality setting (Low, Medium, High, Ultra as in fosfora: a multiplier on each piece's particle count), in Settings → Output, default High.
 
 The simulation code is adapted from fosfora's own Rust (`crates/fosfora-app/src/gpu/particle`, MIT or Apache 2.0) into a new crate, rather than rewritten: the shaders are a contract with that code (buffer layouts, uniform block, bind groups), and staying close to it keeps the pieces looking as their author made them and lets later fosfora fixes be pulled in.
 
@@ -26,7 +26,7 @@ Out of scope: fosfora's obstacles, water and fluid around obstacles; video, came
 - New crate `crates/openvj-particles` (particle system, compute rasteriser, neighbour grid, flow field, lattice, helix, volume marcher), with its own tests
 - crates/openvj-core: `fosfora.rs` (keep the `particles` section and its shaders instead of refusing), `effect_folders.rs` (stamp the simulation shaders and pictures for hot reload), `library.rs` (starter picks), settings (Particles quality)
 - crates/openvj-render: `fosfora.rs` (build and step a particle system per clip, draw it between passes and finish, `@particles.velocity`), `lib.rs` (quality setter), tests
-- crates/openvj-app: Settings → Video row for Particles quality
+- crates/openvj-app: Settings → Output row for Particles quality
 - shaders/fosfora (32 more `.pfx`, their shaders, fosfora's particle builtins and library, four pictures), scripts/import-isf-packs.py, THIRD_PARTY_NOTICES.md, README.md, CHANGELOG.md
 - Specs: effects
 - Shared hot spots: `crates/openvj-render/src/lib.rs` (a setter), `crates/openvj-app/src/app.rs` and `ui/main.slint` (one settings row), README.md
