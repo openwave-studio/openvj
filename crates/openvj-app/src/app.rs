@@ -23,7 +23,7 @@ use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
 use openvj_media::live::{self, CameraDevice, LiveSource, LiveStatus, LiveStream, SyphonServer};
 use openvj_media::{LoadedMedia, VideoDecoder, VideoInfo};
-use openvj_render::{BcFrame, BcLayout, Engine, THUMB_SIZE};
+use openvj_render::{BcFrame, BcLayout, Engine, Shared, THUMB_SIZE};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::browser::{self, Entry};
@@ -34,7 +34,7 @@ use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
     LayerData, Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
-    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, Timeline,
+    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline,
 };
 
 // The effect card and chain menus: copy/paste and presets.
@@ -220,6 +220,8 @@ pub struct App {
     /// Smoothed time between frames, in seconds; thumbnails pause while it is over budget.
     frame_time: f32,
     syphon_out: SyphonOutput,
+    /// The Syphon outputs as last shown in Settings and on the grid.
+    syphon_shown: Vec<syphon_out::Output>,
     /// Face tracking for X-Ray effects.
     xray: crate::xray::XrayTracking,
     clock: Instant,
@@ -425,6 +427,7 @@ impl App {
             comp: Composition::default(),
             engine,
             syphon_out,
+            syphon_shown: Vec::new(),
             xray: Default::default(),
             clock: Instant::now(),
             tap: TapTempo::default(),
@@ -1185,12 +1188,13 @@ impl App {
         }
         let preview = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
         self.perf.updated();
-        self.syphon_out.before_render(&mut self.engine);
         // While Automix plays, the Player's own composition goes to the output instead.
-        match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
-            Some(shown) => self.engine.render(shown, now, &self.inputs, None),
-            None => self.engine.render(&self.comp, now, &self.inputs, preview),
-        }
+        let (shown, preview) = match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
+            Some(shown) => (shown, None),
+            None => (&self.comp, preview),
+        };
+        self.syphon_out.before_render(&mut self.engine, shown);
+        self.engine.render(shown, now, &self.inputs, preview);
         if (self.output_open || self.mapping_window_open)
             && let Some(setup) = &self.mapping.setup
         {
@@ -1202,7 +1206,8 @@ impl App {
         self.syphon_out.after_render(&self.engine);
         self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
-        ui.set_syphon_receiving(self.syphon_out.is_receiving());
+        ui.set_syphon_receiving(self.syphon_out.is_receiving(Shared::Output));
+        self.sync_syphon_outputs(ui);
         ui.set_syphon_error(self.syphon_out.error().unwrap_or_default().into());
         // Event inputs (such as Acuarela's Reset) fire for one frame.
         for fx in self
@@ -1768,6 +1773,7 @@ impl App {
                 },
                 group: self.comp.group_of(layer).map(|g| g.name.as_str().into()).unwrap_or_default(),
                 folded: layer.folded,
+                syphon: self.syphon_mark(layer.syphon, Shared::Layer(li)),
                 color: i32::from(layer.color.unwrap_or(0)),
                 hidden: self.comp.group_of(layer).is_some_and(|g| g.folded),
                 // Display order is top first, so a group's header goes above its highest layer.
@@ -1792,6 +1798,31 @@ impl App {
         ui.set_missing_media(self.missing_media() as i32);
     }
 
+    /// The Syphon mark on a layer or group header: 0 not sent, 1 sent, 2 an app receives it.
+    fn syphon_mark(&self, sent: bool, what: Shared) -> i32 {
+        if !sent {
+            0
+        } else if self.syphon_out.is_receiving(what) {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Shows the Syphon outputs in Settings, and redraws the grid's marks when an app
+    /// starts or stops receiving.
+    fn sync_syphon_outputs(&mut self, ui: &MainWindow) {
+        let outputs = self.syphon_out.outputs();
+        if outputs == self.syphon_shown.as_slice() {
+            return;
+        }
+        self.syphon_shown = outputs.to_vec();
+        self.grid_dirty = true;
+        let rows: Vec<SyphonOutputData> =
+            outputs.iter().map(|o| SyphonOutputData { name: o.listed_as().into(), receiving: o.receiving }).collect();
+        ui.set_syphon_outputs(ModelRc::new(VecModel::from(rows)));
+    }
+
     /// A group's header row in the clip grid.
     fn group_row(&self, g: usize) -> GroupRowData {
         let Some(group) = self.comp.groups.get(g) else { return GroupRowData::default() };
@@ -1814,6 +1845,7 @@ impl App {
             bypass: group.bypass,
             solo: group.solo,
             folded: group.folded,
+            syphon: self.syphon_mark(group.syphon, Shared::Group(g)),
             selected: self.comp.layers.get(self.selected_layer).is_some_and(|l| l.group == Some(g)),
             live: layers().any(|l| l.active.is_some()),
             layers: members.len() as i32,

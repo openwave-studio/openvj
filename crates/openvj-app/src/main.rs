@@ -373,6 +373,8 @@ fn main() -> Result<()> {
             g.set_can_down(state.can_down);
             g.set_can_remove(state.can_remove);
             g.set_color(state.color);
+            g.set_syphon(state.syphon);
+            g.set_syphon_available(syphon_out::AVAILABLE);
         });
     }
     {
