@@ -99,11 +99,15 @@ A folder effect's id SHALL be its `OPENVJ.ID` header key, or else its file name 
 - **THEN** the effect keeps its saved settings and passes video through, and starts working once the file is added
 
 ### Requirement: Ghost Arcade ISF names
-openVJ SHALL accept ISF files written for Ghost Arcade: its audio values (`audioLevel`, `audioBass`, `audioMid`, `audioHigh`, `audioBeat`, `audioBeatPhase`, `audioBPM`, `audioSpectralCentroid`), its `sampleFFT` and `sampleWaveform` functions, `renderSize`, and files that redeclare built-in uniforms or set a precision.
+openVJ SHALL accept ISF files written for Ghost Arcade: its audio values (`audioLevel`, `audioBass`, `audioMid`, `audioHigh`, `audioBeat`, `audioBeatPhase`, `audioBPM`, `audioSpectralCentroid`), its `sampleFFT` and `sampleWaveform` functions, `renderSize`, and files that redeclare built-in uniforms or set a precision. `audioSpectralCentroid` SHALL read the measured Brightness.
 
 #### Scenario: Ghost Arcade effect
 - **WHEN** an ISF filter that reads `audioBass` is added to a layer
 - **THEN** it compiles and follows the bass band of the audio input
+
+#### Scenario: Centroid
+- **WHEN** a Ghost Arcade generator colours itself by `audioSpectralCentroid` and the music gets brighter
+- **THEN** its colour shifts with the brightness of the sound
 
 ### Requirement: Clip and layer Transform
 Every clip and layer SHALL have a fixed Transform at the top of its card with Position X/Y in pixels, Scale and Scale W/H in %, Rotation X/Y/Z in degrees and Anchor X/Y, applied before that clip's or layer's effects. A Transform left at its defaults SHALL cost no render pass.
@@ -231,6 +235,21 @@ Effect presets SHALL be saved as JSON files with the `.ovjfx` extension, in `~/D
 - **WHEN** the VJ copies `Wet edges.ovjfx` into another Mac's `~/Documents/openVJ/Presets/Effects/Acuarela/`
 - **THEN** "Wet edges" is listed in Acuarela's menu there
 
+### Requirement: Audio detail values in shaders
+ISF shaders SHALL be able to read openVJ's audio detail values without declaring them: `AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY` and `AUDIO_CHROMA0` to `AUDIO_CHROMA2`. A shader that reads any of them SHALL be listed as audio-reactive. The README lists what each component holds.
+
+#### Scenario: Layout
+- **WHEN** a shader reads the values
+- **THEN** `AUDIO_BANDS_LO` is (Sub bass, Bass, Low mid, Mid), `AUDIO_BANDS_HI` is (Upper mid, Presence, Brilliance, overall level), `AUDIO_EVENTS` is (Kick, Onset, flux, strongest pitch class as 0 to 11/12 from C), `AUDIO_SHAPE` is (Brightness, Noisiness, rolloff, bandwidth), `AUDIO_KEY` is (tonic as 0 to 11/12 from C, 1 for minor, confidence, place on the circle of fifths) and the three `AUDIO_CHROMA` values hold the 12 pitch classes from C, four each
+
+#### Scenario: Shader with a kick
+- **WHEN** an ISF generator scales a ring by `AUDIO_EVENTS.x`
+- **THEN** it compiles and the ring jumps on kick drums
+
+#### Scenario: Twelve-note display
+- **WHEN** an ISF generator draws twelve bars from `AUDIO_CHROMA0`, `AUDIO_CHROMA1` and `AUDIO_CHROMA2`
+- **THEN** the bars of the notes being played stand tallest
+
 ### Requirement: Analogue looks
 openVJ SHALL ship VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, Digital Glitch, Ordered Dither, Halftone, Thermal Camera, Colourizer and Lens Finish as built-in effects in a Retro category, ported from the vhs-productions shaders with their defaults. Sizes given in pixels SHALL scale with the composition's size, so a look is the same at any resolution. Looks that change over time SHALL do so on their own, without a mapping.
 
@@ -249,3 +268,44 @@ openVJ SHALL ship VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, 
 #### Scenario: Stack
 - **WHEN** the VJ stacks Weak Signal, then CRT, then Lens Finish on the composition
 - **THEN** the signal faults show on the tube's picture, and the lens bends and fringes the whole tube
+
+### Requirement: X-Ray effect
+openVJ SHALL ship an X-Ray effect that finds one face in its clip's picture, follows the head, and draws glowing anatomy layers over it (after the X-Ray Mirror web page): Skull, Brain, Muscles, Eyes and a Head outline, each with its own switch. With no face in the picture the effect SHALL pass the picture through unchanged.
+
+#### Scenario: Skull over a camera
+- **GIVEN** a camera clip showing the VJ's face, with X-Ray in its effect chain
+- **WHEN** the VJ turns their head
+- **THEN** a glowing skull and brain stay over the head and turn with it, and the jaw opens when the VJ opens their mouth
+
+#### Scenario: No face
+- **WHEN** nobody is in front of the camera
+- **THEN** the clip plays as it would without the effect
+
+#### Scenario: Layers
+- **WHEN** the VJ switches Skull off and Muscles on
+- **THEN** the skull disappears and the face muscles are drawn
+
+### Requirement: X-Ray settings
+The X-Ray effect SHALL have Brightness, Real me (how much of the real face shows through the layers), Feather and Size, mappable like any effect parameter.
+
+#### Scenario: Real me
+- **WHEN** the VJ turns Real me down to zero
+- **THEN** the real face is hidden behind a dark head shape and only the layers show
+
+### Requirement: X-Ray follows the beat
+The X-Ray effect SHALL have Beat glow and Bass glow, which brighten the layers on each beat and with the bass level, and Throb, which makes the layers swell on each beat.
+
+#### Scenario: Beat glow
+- **GIVEN** X-Ray on a camera clip with Beat glow up, at 120 BPM
+- **THEN** the skull flashes twice a second and fades between beats
+
+### Requirement: Built-in face tracking
+Face tracking for X-Ray SHALL run inside openVJ from model files that ship with it, without a network connection and without sending video anywhere. It SHALL run off the render thread, so the output frame rate does not depend on tracking speed, and only while an X-Ray effect is on screen. It SHALL work on pictures that reach openVJ as frames in memory: cameras, Syphon inputs, images and FFmpeg-decoded videos.
+
+#### Scenario: Slow tracker
+- **WHEN** tracking a frame takes longer than rendering one
+- **THEN** the output keeps its frame rate and the layers follow the head slightly late
+
+#### Scenario: No X-Ray in use
+- **WHEN** no X-Ray effect is on screen
+- **THEN** no face tracking runs

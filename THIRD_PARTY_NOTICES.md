@@ -32,6 +32,18 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
+## fosfora audio analysis and kick model
+
+openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs` and `kick.rs`) includes code
+ported from [fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond: the
+kick detector and its trained model (`kick_model.json`, included unchanged), the key detector,
+and the band and brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
+under the MIT licence, reproduced in
+[packaging/licenses/fosfora-LICENSE-MIT.txt](packaging/licenses/fosfora-LICENSE-MIT.txt). The
+Creative Commons tracks the kick model was trained on are credited in
+[crates/openvj-audio/KICK_MODEL.md](crates/openvj-audio/KICK_MODEL.md). The key profiles are
+those of Faraldo et al. (2016), derived from annotated electronic music.
+
 ## Vidvox and Gnomalab ISF shaders
 
 The 196 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
@@ -52,6 +64,23 @@ MIT licence, reproduced in
 [packaging/licenses/vhs-productions-LICENSE.txt](packaging/licenses/vhs-productions-LICENSE.txt).
 The editor they come from runs at <https://www.vhs.productions>. Their noise functions are Dave
 Hoskins' "Hash without Sine" (MIT, © 2014 David Hoskins).
+
+## X-Ray effect: anatomy models and face tracking models
+
+The X-Ray effect is rebuilt from [X-Ray Mirror](https://github.com/Hashem-Al-Ghaili/xray-mirror),
+© 2026 Hashem Al-Ghaili, under the MIT licence: its glow shader and the way it fits the models
+to a face.
+
+- **Anatomy models** ([assets/anatomy](assets/anatomy)): X-Ray Mirror's simplified head meshes,
+  made from BodyParts3D, © The Database Center for Life Science, licensed under CC
+  Attribution-Share Alike 2.1 Japan (<https://creativecommons.org/licenses/by-sa/2.1/jp/>).
+  openVJ loads them at runtime as data files. See the NOTICE in that folder.
+- **Face tracking models** ([assets/face-tracking](assets/face-tracking)): the BlazeFace
+  short-range detector and Face Mesh V2 from Google's MediaPipe Face Landmarker, under the
+  Apache License 2.0, unchanged. They run through [tract](https://github.com/sonos/tract) (MIT or
+  Apache-2.0).
+
+Both folders are in `Contents/Resources/assets/` in the app.
 
 ## Fonts
 

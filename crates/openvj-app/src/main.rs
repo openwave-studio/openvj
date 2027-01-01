@@ -19,6 +19,7 @@ mod prefs;
 mod shadertoy_import;
 mod synth_controls;
 mod syphon_out;
+mod xray;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -372,6 +373,8 @@ fn main() -> Result<()> {
             g.set_can_down(state.can_down);
             g.set_can_remove(state.can_remove);
             g.set_color(state.color);
+            g.set_syphon(state.syphon);
+            g.set_syphon_available(syphon_out::AVAILABLE);
         });
     }
     {

@@ -31,7 +31,9 @@ export global ModNames {
     // ModSource::ALL names.
     in property <[string]> sources;
     // Index of the first tempo shape in `sources` (ModSource::FIRST_TEMPO); audio sources come before it.
-    in property <int> first-tempo: 11;
+    in property <int> first-tempo: 18;
+    // Index of the first audio detail source (ModSource::FIRST_DETAIL): Kick, Onset, …
+    in property <int> first-detail: 11;
     // MOD_RATES labels.
     in property <[string]> rates;
     // Codes sent through `mod-tempo` besides a rate index (must match `TEMPO_*` in app.rs):
@@ -45,6 +47,10 @@ export global AudioLevels {
     in property <[float]> bands: [0, 0, 0, 0];
     in property <[string]> band-names: ["Bass", "Low mid", "High mid", "Treble"];
     in property <float> level;
+    // Kick and onset spikes, and the detected key ("A minor · 8A"), empty while none is known.
+    in property <float> kick;
+    in property <float> onset;
+    in property <string> key;
 }
 
 /// One parameter row. `value` is the base the user sets, `live` is the value after
@@ -104,6 +110,8 @@ export struct GroupRowData {
     bypass: bool,
     solo: bool,
     folded: bool,
+    // Syphon output: 0 not sent, 1 sent, 2 an app is receiving it.
+    syphon: int,
     selected: bool,
     live: bool,
     layers: int,
@@ -130,12 +138,20 @@ export struct LayerData {
     color: int,
     // Shown as a thin row.
     folded: bool,
+    // Syphon output: 0 not sent, 1 sent, 2 an app is receiving it.
+    syphon: int,
     // In a folded group: the layer has no row.
     hidden: bool,
     // The top layer of its group: the group's header row is drawn above it.
     group-head: bool,
     group-row: GroupRowData,
     cells: [CellData],
+}
+
+/// A Syphon output in Settings: the name other apps list it under.
+export struct SyphonOutputData {
+    name: string,
+    receiving: bool,
 }
 
 export struct ColumnData {

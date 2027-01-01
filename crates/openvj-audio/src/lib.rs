@@ -3,7 +3,8 @@
 //! [`Analyzer`] turns mono samples into four smoothed, auto-gained band levels (bass,
 //! low mid, high mid, treble) that parameters can follow, plus Synesthesia-style hits,
 //! presence and audio clocks per band, and a log-spaced spectrum with the waveform for
-//! shaders. It is pure and runs on the UI
+//! shaders. [`detail`] adds narrow bands, kick, onset, spectral shape, pitch classes and the
+//! musical key, analysed at a fixed rate of their own. It is pure and runs on the UI
 //! thread once per frame. With the `input` feature, [`AudioInput`] captures an input
 //! device with cpal and hands its samples over through a small shared buffer. [`mixer`]
 //! plays clip sound in step with clip positions, and with the `output` feature,
@@ -18,6 +19,9 @@ use rustfft::{Fft, FftPlanner};
 mod input;
 #[cfg(feature = "input")]
 pub use input::{AudioInput, input_device_names};
+pub mod detail;
+mod kick;
+pub use detail::{Detail, DetailAnalyzer, FINE_BAND_COUNT, FINE_BAND_NAMES, Key, PITCH_CLASSES, PITCH_NAMES};
 pub mod mixer;
 #[cfg(feature = "output")]
 mod output;
@@ -32,13 +36,13 @@ pub const BAND_NAMES: [&str; BAND_COUNT] = ["Bass", "Low mid", "High mid", "Treb
 const BAND_EDGES: [f32; BAND_COUNT + 1] = [20.0, 150.0, 600.0, 3000.0, 16000.0];
 const FFT_SIZE: usize = 2048;
 /// Band levels are shown over this many dB below their recent peak.
-const RANGE_DB: f32 = 30.0;
+pub(crate) const RANGE_DB: f32 = 30.0;
 /// Peaks never drop below this, so silence reads as 0.
-const FLOOR_DB: f32 = -60.0;
+pub(crate) const FLOOR_DB: f32 = -60.0;
 /// How far below the loudest band another band's reference level may sit.
-const SPREAD_DB: f32 = 24.0;
+pub(crate) const SPREAD_DB: f32 = 24.0;
 /// How fast a band's peak falls back after a loud passage, in dB per second.
-const PEAK_DECAY_DB: f32 = 4.0;
+pub(crate) const PEAK_DECAY_DB: f32 = 4.0;
 /// Number of log-spaced bins in [`Analyzer::spectrum`].
 pub const SPECTRUM_BINS: usize = 256;
 const SPECTRUM_LO_HZ: f32 = 20.0;
@@ -71,6 +75,8 @@ pub struct Levels {
     pub band_features: [Features; BAND_COUNT],
     /// The same for the whole signal (the mean of the bands).
     pub overall: Features,
+    /// Narrow bands, kick, onset, spectral shape, pitch classes and key.
+    pub detail: Detail,
 }
 
 /// What a band (or the whole signal) is doing beyond its level, like Synesthesia's
@@ -124,6 +130,7 @@ pub struct Analyzer {
     spectrum_bins: Vec<(usize, usize)>,
     spectrum_peak_db: f32,
     spectrum: Vec<[f32; 4]>,
+    detail: DetailAnalyzer,
     /// Output multiplier applied after auto-gain (the composition's Reactivity).
     pub gain: f32,
     /// Release time of the band levels in seconds (attack is instant).
@@ -159,6 +166,7 @@ impl Analyzer {
             spectrum_bins,
             spectrum_peak_db: FLOOR_DB,
             spectrum: vec![[0.0, 0.0, 0.0, 0.5]; SPECTRUM_BINS],
+            detail: DetailAnalyzer::new(sample_rate as u32),
             gain: 1.0,
             release: DEFAULT_RELEASE,
         }
@@ -170,6 +178,8 @@ impl Analyzer {
 
     /// Appends mono samples (−1..1).
     pub fn push(&mut self, samples: &[f32]) {
+        (self.detail.gain, self.detail.release) = (self.gain, self.release);
+        self.detail.push(samples);
         if samples.len() >= FFT_SIZE {
             self.history.copy_from_slice(&samples[samples.len() - FFT_SIZE..]);
         } else {
@@ -232,7 +242,7 @@ impl Analyzer {
         let overall = self.followers[BAND_COUNT].update(mean(&targets), mean(&bands), dt);
         let rms = (self.history.iter().map(|s| s * s).sum::<f32>() / FFT_SIZE as f32).sqrt();
         let level = (rms * std::f32::consts::SQRT_2).clamp(0.0, 1.0);
-        self.levels = Levels { bands, level, band_features, overall };
+        self.levels = Levels { bands, level, band_features, overall, detail: self.detail.frame() };
         self.analyze_spectrum(norm, release, dt);
         self.levels
     }
@@ -266,6 +276,7 @@ impl Analyzer {
         self.followers = Default::default();
         self.spectrum_peak_db = FLOOR_DB;
         self.spectrum.fill([0.0, 0.0, 0.0, 0.5]);
+        self.detail.reset();
     }
 }
 

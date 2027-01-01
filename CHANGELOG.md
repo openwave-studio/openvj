@@ -6,11 +6,19 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ## [Unreleased]
 
+### Audio
+
+- A finer audio analysis beside the four bands: seven narrow bands, **Kick** (kick drums, not bass notes, using fosfora's trained kick model), **Onset**, **Brightness**, noisiness, the 12 pitch classes and the **musical key**. It runs about 90 times a second whatever the frame rate.
+- New **AUDIO DETAIL** sources in every map ▾ menu: Kick, Onset, Sub bass, Air, Brightness, Note and Key. Note and Key follow the circle of fifths, so mapped to a hue, keys that mix well give neighbouring colours.
+- The Composition tab shows Kick and Onset lamps and the detected key with its Camelot code.
+- ISF shaders can read the new values (`AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY`, `AUDIO_CHROMA0`–`2`), and Ghost Arcade's `audioSpectralCentroid` now reads the measured brightness.
+
 ### Effects
 
 - Two more bundled shader packs: **Vidvox** (196 ISF effects and generators from the collection VDMX ships, such as ASCII Art, Bad TV, VHS Glitch, halftones, Slit Scan and CRT masks) and **Gnomalab** (18 glitch effects: pixel sorting, datamosh, pixel melt, XOR corruption). They show up in Discover as not reviewed.
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.
 - **Effect presets** and **chain presets**, saved as `.ovjfx` files in `~/Documents/openVJ/Presets/Effects`.
+- **X-Ray**: follows a face in a camera, Syphon, video or image clip and draws a glowing skull, brain, muscles, eyes and head outline over it, flashing and swelling with the beat. Face tracking is built in and runs on your computer only. After X-Ray Mirror by Hashem Al-Ghaili.
 - Twelve analogue looks in a new **Retro** category, ported from Dmitry Kurash's [vhs-productions](https://github.com/dmitrykurash/vhs-productions) (MIT): **VHS Tape**, **CRT** (slot mask, aperture grille, portable set, deep scan lines or a monochrome monitor), **Weak Signal**, **Static**, **Vertical Roll**, **Sync Tear**, **Digital Glitch**, **Ordered Dither**, **Halftone**, **Thermal Camera**, **Colourizer** and **Lens Finish**.
 
 ### Generators
@@ -24,6 +32,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 ### Parameters
 
 - A **Noise loop** tempo shape in the map menu: a smooth, irregular movement that repeats exactly every cycle, so it loops on the phrase.
+
+### Output
+
+- **Syphon outputs for layers and groups**: right-click a layer or group and choose **Send to Syphon**, and other apps can pick "openVJ - Layer 2" next to the mix. The picture is the layer with its effects and transparency, before its fader, so a hidden layer can feed another app. Nothing is sent until an app connects.
 
 ### Performance
 

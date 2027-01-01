@@ -13,17 +13,17 @@ use std::time::Instant;
 use openvj_audio::{Analyzer, AudioInput};
 use openvj_core::milkdrop::milk_library;
 use openvj_core::{
-    AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource, ClipTransition,
-    ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef, LayerRef,
-    MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect, MidiMessage, MidiTarget, ModInputs,
-    ModSource, Modulation, Param, ParamRef, PlayMode, Playing, RouterInput, SYNC_BEATS, Span, TapTempo,
-    TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
+    AudioDetail, AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource,
+    ClipTransition, ClockMessage, Composition, CrossfadeCurve, CrossfadeSide, DEFAULT_CLIP_SECS, Effect, EffectRef,
+    FINE_BAND_COUNT, LayerRef, MACRO_COUNT, MAX_REACTIVITY, MOD_RATES, MidiBehaviour, MidiClock, MidiEffect,
+    MidiMessage, MidiTarget, ModInputs, ModSource, Modulation, MusicalKey, Param, ParamRef, PlayMode, Playing,
+    RouterInput, SYNC_BEATS, Span, TapTempo, TransitionStyle, TriggerStyle, apply_midi, library, move_effect,
 };
 use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
 use openvj_media::live::{self, CameraDevice, LiveSource, LiveStatus, LiveStream, SyphonServer};
 use openvj_media::{LoadedMedia, VideoDecoder, VideoInfo};
-use openvj_render::{BcFrame, BcLayout, Engine, THUMB_SIZE};
+use openvj_render::{BcFrame, BcLayout, Engine, Shared, THUMB_SIZE};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::browser::{self, Entry};
@@ -34,7 +34,7 @@ use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
     LayerData, Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
-    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, Timeline,
+    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline,
 };
 
 // The effect card and chain menus: copy/paste and presets.
@@ -52,6 +52,7 @@ mod mapping_ui;
 pub use mapping_ui::ScreenOutputs;
 
 const _: () = assert!(BAND_COUNT == openvj_audio::BAND_COUNT, "core and audio band counts differ");
+const _: () = assert!(FINE_BAND_COUNT == openvj_audio::FINE_BAND_COUNT, "core and audio narrow band counts differ");
 
 /// Where a parameter lives; must match `Scope` in state.slint. Parameters are addressed
 /// as (scope, owner, index): the owner is an effect index for the fx scopes and a layer
@@ -219,6 +220,10 @@ pub struct App {
     /// Smoothed time between frames, in seconds; thumbnails pause while it is over budget.
     frame_time: f32,
     syphon_out: SyphonOutput,
+    /// The Syphon outputs as last shown in Settings and on the grid.
+    syphon_shown: Vec<syphon_out::Output>,
+    /// Face tracking for X-Ray effects.
+    xray: crate::xray::XrayTracking,
     clock: Instant,
     tap: TapTempo,
     beat_clock: BeatClock,
@@ -422,6 +427,8 @@ impl App {
             comp: Composition::default(),
             engine,
             syphon_out,
+            syphon_shown: Vec::new(),
+            xray: Default::default(),
             clock: Instant::now(),
             tap: TapTempo::default(),
             beat_clock: BeatClock::new(comp.bpm),
@@ -619,6 +626,7 @@ impl App {
         let names = ui.global::<ModNames>();
         let sources: Vec<SharedString> = ModSource::ALL.iter().map(|s| s.name().into()).collect();
         names.set_sources(ModelRc::new(VecModel::from(sources)));
+        names.set_first_detail(ModSource::FIRST_DETAIL as i32);
         names.set_first_tempo(ModSource::FIRST_TEMPO as i32);
         let rates: Vec<SharedString> = RATE_LABELS.iter().map(|r| (*r).into()).collect();
         names.set_rates(ModelRc::new(VecModel::from(rates)));
@@ -974,6 +982,7 @@ impl App {
                     let (w, h) = (dec.width, dec.height);
                     if let Some(frame) = dec.frame_at(time) {
                         self.engine.set_media_frame(id, w, h, frame);
+                        self.xray.picture(id, w, h, frame);
                     }
                 }
                 Player::Dxv(dec) => {
@@ -1089,6 +1098,7 @@ impl App {
             if let Some(frame) = input.stream.take_frame() {
                 for id in ids {
                     self.engine.set_media_frame(*id, frame.width, frame.height, &frame.rgba);
+                    self.xray.picture(*id, frame.width, frame.height, &frame.rgba);
                 }
                 if guide.as_ref() == Some(source) {
                     guide_frame = Some(frame);
@@ -1159,6 +1169,10 @@ impl App {
         for o in self.comp.layers.iter_mut().filter_map(|l| l.overlay.as_mut()) {
             o.advance(dt as f64, dbeats);
         }
+        let selected = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
+        if let Some(problem) = self.xray.update(&self.comp, selected, &mut self.engine) {
+            self.set_status(problem);
+        }
         self.update_videos(now, beat);
         self.update_live(now);
         self.update_midi(now);
@@ -1174,12 +1188,13 @@ impl App {
         }
         let preview = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
         self.perf.updated();
-        self.syphon_out.before_render(&mut self.engine);
         // While Automix plays, the Player's own composition goes to the output instead.
-        match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
-            Some(shown) => self.engine.render(shown, now, &self.inputs, None),
-            None => self.engine.render(&self.comp, now, &self.inputs, preview),
-        }
+        let (shown, preview) = match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
+            Some(shown) => (shown, None),
+            None => (&self.comp, preview),
+        };
+        self.syphon_out.before_render(&mut self.engine, shown);
+        self.engine.render(shown, now, &self.inputs, preview);
         if (self.output_open || self.mapping_window_open)
             && let Some(setup) = &self.mapping.setup
         {
@@ -1191,7 +1206,8 @@ impl App {
         self.syphon_out.after_render(&self.engine);
         self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
-        ui.set_syphon_receiving(self.syphon_out.is_receiving());
+        ui.set_syphon_receiving(self.syphon_out.is_receiving(Shared::Output));
+        self.sync_syphon_outputs(ui);
         ui.set_syphon_error(self.syphon_out.error().unwrap_or_default().into());
         // Event inputs (such as Acuarela's Reset) fire for one frame.
         for fx in self
@@ -1401,12 +1417,28 @@ impl App {
             presence: f.presence,
             clock: f.clock,
         };
+        let d = l.detail;
+        let detail = AudioDetail {
+            bands: d.bands,
+            kick: d.kick,
+            onset: d.onset,
+            flux: d.flux,
+            brightness: d.brightness,
+            noisiness: d.noisiness,
+            rolloff: d.rolloff,
+            bandwidth: d.bandwidth,
+            chroma: d.chroma,
+            note: d.note,
+            key: d.key.map(|k| MusicalKey { tonic: k.tonic, minor: k.minor }),
+            key_confidence: d.key_confidence,
+        };
         ModInputs {
             beat,
             bands: l.bands,
             band_signals: l.band_features.map(signal),
             overall: signal(l.overall),
             launch_beat: 0.0,
+            detail,
         }
     }
 
@@ -1421,6 +1453,12 @@ impl App {
             }
         }
         levels.set_level(self.analyzer.levels().level);
+        levels.set_kick(inputs.detail.kick);
+        levels.set_onset(inputs.detail.onset);
+        let key = inputs.detail.key.filter(|_| self.audio.is_some()).map(MusicalKey::label).unwrap_or_default();
+        if levels.get_key() != key.as_str() {
+            levels.set_key(key.into());
+        }
 
         self.sync_pools(ui);
         self.sync_links(ui);
@@ -1735,6 +1773,7 @@ impl App {
                 },
                 group: self.comp.group_of(layer).map(|g| g.name.as_str().into()).unwrap_or_default(),
                 folded: layer.folded,
+                syphon: self.syphon_mark(layer.syphon, Shared::Layer(li)),
                 color: i32::from(layer.color.unwrap_or(0)),
                 hidden: self.comp.group_of(layer).is_some_and(|g| g.folded),
                 // Display order is top first, so a group's header goes above its highest layer.
@@ -1759,6 +1798,31 @@ impl App {
         ui.set_missing_media(self.missing_media() as i32);
     }
 
+    /// The Syphon mark on a layer or group header: 0 not sent, 1 sent, 2 an app receives it.
+    fn syphon_mark(&self, sent: bool, what: Shared) -> i32 {
+        if !sent {
+            0
+        } else if self.syphon_out.is_receiving(what) {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Shows the Syphon outputs in Settings, and redraws the grid's marks when an app
+    /// starts or stops receiving.
+    fn sync_syphon_outputs(&mut self, ui: &MainWindow) {
+        let outputs = self.syphon_out.outputs();
+        if outputs == self.syphon_shown.as_slice() {
+            return;
+        }
+        self.syphon_shown = outputs.to_vec();
+        self.grid_dirty = true;
+        let rows: Vec<SyphonOutputData> =
+            outputs.iter().map(|o| SyphonOutputData { name: o.listed_as().into(), receiving: o.receiving }).collect();
+        ui.set_syphon_outputs(ModelRc::new(VecModel::from(rows)));
+    }
+
     /// A group's header row in the clip grid.
     fn group_row(&self, g: usize) -> GroupRowData {
         let Some(group) = self.comp.groups.get(g) else { return GroupRowData::default() };
@@ -1781,6 +1845,7 @@ impl App {
             bypass: group.bypass,
             solo: group.solo,
             folded: group.folded,
+            syphon: self.syphon_mark(group.syphon, Shared::Group(g)),
             selected: self.comp.layers.get(self.selected_layer).is_some_and(|l| l.group == Some(g)),
             live: layers().any(|l| l.active.is_some()),
             layers: members.len() as i32,

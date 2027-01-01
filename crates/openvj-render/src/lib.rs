@@ -15,6 +15,7 @@ mod mapping;
 mod milkdrop;
 mod shapes;
 mod thumbnails;
+mod xray;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -46,8 +47,20 @@ const THUMB_INTERVAL: f64 = 1.0 / 15.0;
 const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Format of the mixing and effect targets.
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// Format of [`Engine::shared_output`], the one Syphon (and most sharing APIs) expects.
+/// Format of [`Engine::shared`] pictures, the one Syphon (and most sharing APIs) expects.
 const SHARE: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// A picture the engine can keep a copy of for other apps (Syphon outputs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shared {
+    /// The final mix, after the master.
+    Output,
+    /// A layer by index, with its effects, before its opacity and blend: what a Layer
+    /// Router reading it shows. Transparent while the layer doesn't draw.
+    Layer(usize),
+    /// A group by index, with its effects, before its opacity and blend.
+    Group(usize),
+}
 const MODE_MASTER: u32 = 100;
 const MODE_MIX: u32 = 101;
 /// Per-pass uniform slot size; covers `min_uniform_buffer_offset_alignment` everywhere.
@@ -218,6 +231,11 @@ enum Draw {
         /// (binding, view) per texture.
         textures: Vec<(u32, wgpu::TextureView)>,
     },
+    /// The X-Ray effect: the picture `src`, then anatomy meshes over it (see xray.rs).
+    Xray {
+        draws: Vec<xray::XrayDraw>,
+        src: wgpu::TextureView,
+    },
     /// One frame of a MilkDrop clip's engine, at clip time `time`. Records its own passes.
     Milk {
         clip: ClipId,
@@ -363,13 +381,21 @@ pub struct Engine {
     routes: HashMap<RouterInput, Target>,
     mapper: mapping::Mapper,
     /// A BGRA copy of the output for other apps, while one is wanted.
-    shared: Option<Target>,
+    /// BGRA copies for other apps, by what they show. See [`Engine::share`].
+    shared: HashMap<Shared, Target>,
     /// When live thumbnails were last drawn, on the composition clock.
     thumbs_at: Option<f64>,
     /// Passes in the last frame; tests use it to catch work creeping into every frame.
     last_passes: usize,
     /// Whether this frame's preview was already drawn from a clip on screen.
     previewed: bool,
+    /// The X-Ray effect's meshes and pipelines, loaded on first use (or why they couldn't be).
+    xray: Option<Result<xray::Xray, String>>,
+    /// Where the tracked head is in each clip's picture (see [`Engine::set_head`]).
+    heads: HashMap<ClipId, openvj_core::xray::HeadFit>,
+    /// The head in the picture the effects being recorded work on, and how that picture
+    /// covers its target.
+    head_now: Option<(openvj_core::xray::HeadFit, [f32; 2])>,
     /// MilkDrop engines, one per MilkDrop clip.
     milk: HashMap<ClipId, MilkClip>,
     /// This frame's audio for MilkDrop: mono samples, their rate and the Reactivity gain.
@@ -579,10 +605,13 @@ impl Engine {
             active_pool: 0,
             routes: HashMap::new(),
             mapper,
-            shared: None,
+            shared: HashMap::new(),
             thumbs_at: None,
             last_passes: 0,
             previewed: false,
+            xray: None,
+            heads: HashMap::new(),
+            head_now: None,
             milk: HashMap::new(),
             pcm: Vec::new(),
             pcm_rate: 48_000,
@@ -622,29 +651,28 @@ impl Engine {
             self.targets = Targets::new(&self.device, width.max(16), height.max(16));
             self.overlay_targets = None;
             self.fx_state.clear();
-            if self.shared.is_some() {
-                self.shared = None;
-                self.set_shared_output(true);
-            }
+            let wanted: Vec<Shared> = self.shared.keys().copied().collect();
+            self.shared.clear();
+            self.share(wanted);
         }
     }
 
-    /// Turns the shared output on or off. While on, every frame also copies the output
-    /// into a `Bgra8Unorm` texture for other apps (Syphon), one fullscreen pass.
-    pub fn set_shared_output(&mut self, on: bool) {
-        match (on, self.shared.is_some()) {
-            (true, false) => {
-                let (w, h) = self.size();
-                self.shared = Some(Target::new(&self.device, "shared output", w, h, SHARE));
-            }
-            (false, true) => self.shared = None,
-            _ => {}
+    /// Sets which pictures are shared with other apps (Syphon). From the next frame on,
+    /// each is copied into a `Bgra8Unorm` texture of the composition size, one fullscreen
+    /// pass apiece; the rest are let go.
+    pub fn share(&mut self, wanted: impl IntoIterator<Item = Shared>) {
+        let wanted: HashSet<Shared> = wanted.into_iter().collect();
+        self.shared.retain(|what, _| wanted.contains(what));
+        let (w, h) = self.size();
+        for what in wanted {
+            let device = &self.device;
+            self.shared.entry(what).or_insert_with(|| Target::new(device, "shared picture", w, h, SHARE));
         }
     }
 
-    /// The BGRA copy of the last frame's output, while [`Engine::set_shared_output`] is on.
-    pub fn shared_output(&self) -> Option<&Target> {
-        self.shared.as_ref()
+    /// The BGRA copy of `what` from the last frame, while [`Engine::share`] asks for it.
+    pub fn shared(&self, what: Shared) -> Option<&Target> {
+        self.shared.get(&what)
     }
 
     /// The final mix.
@@ -1001,6 +1029,13 @@ impl Engine {
         }
     }
 
+    /// Copies a layer's or group's picture into its shared copy, if another app wants it.
+    fn write_shared(&self, passes: &mut Vec<Pass>, what: Shared, src: &Target) {
+        if let Some(shared) = self.shared.get(&what) {
+            passes.push(Self::blend_pass(shared, src, src, MODE_MIX, 0.0));
+        }
+    }
+
     fn blend_pass(target: &Target, a: &Target, b: &Target, mode: u32, opacity: f32) -> Pass {
         let u = Uniforms { res: [target.width as f32, target.height as f32], mode, opacity, ..Default::default() };
         Pass::builtin(Some(Pipeline::Blend), target, TRANSPARENT, u, Some(a.view.clone()), Some(b.view.clone()))
@@ -1031,7 +1066,13 @@ impl Engine {
     ) -> Target {
         let free = |avoid: &[&Target]| scratch.iter().find(|t| avoid.iter().all(|a| a.id != t.id)).unwrap().clone();
         for fx in chain.iter().filter(|fx| fx.enabled) {
-            let Some(out) = self.isf_passes(passes, scratch, fx, fx.uid, &src, None, now, inputs) else { continue };
+            let out = if fx.kind == openvj_core::xray::XRAY_ID {
+                // Drawn natively; without a tracked head the picture passes through.
+                self.xray_pass(passes, scratch, fx, &src, inputs)
+            } else {
+                self.isf_passes(passes, scratch, fx, fx.uid, &src, None, now, inputs)
+            };
+            let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
             src = if mix >= 0.999 {
                 out
@@ -1106,6 +1147,19 @@ impl Engine {
         values.set("AUDIO_TIME", &sig.map(|s| s.clock));
         values.set("AUDIO_ALL", &[all.level, all.hits, all.presence, all.clock]);
         values.set("BEAT_EVENTS", &beat_events(inputs.beat));
+        // The finer analysis: narrow bands, kick and onset, spectral shape, key and the 12
+        // pitch classes. Pitch classes count from C in twelfths.
+        let d = &inputs.detail;
+        let key =
+            d.key.map_or([0.0; 4], |k| [k.tonic as f32 / 12.0, k.minor as u8 as f32, d.key_confidence, k.value()]);
+        values.set("AUDIO_BANDS_LO", &d.bands[..4]);
+        values.set("AUDIO_BANDS_HI", &[d.bands[4], d.bands[5], d.bands[6], all.level]);
+        values.set("AUDIO_EVENTS", &[d.kick, d.onset, d.flux, d.note as f32 / 12.0]);
+        values.set("AUDIO_SHAPE", &[d.brightness, d.noisiness, d.rolloff, d.bandwidth]);
+        values.set("AUDIO_KEY", &key);
+        values.set("AUDIO_CHROMA0", &d.chroma[..4]);
+        values.set("AUDIO_CHROMA1", &d.chroma[4..8]);
+        values.set("AUDIO_CHROMA2", &d.chroma[8..]);
         values.set("TIME", &[(time % 3600.0) as f32]);
         values.set("TIMEDELTA", &[delta as f32]);
         values.set("FRAMEINDEX", &[state.frame as f32]);
@@ -1216,11 +1270,13 @@ impl Engine {
     ) {
         self.clip_passes(passes, &t.fx, clip, time, inputs, target, slot);
         if clip_has_fx(clip) {
+            self.heads_of(Some(clip.id), target);
             let mut src = target.clone();
             if !clip.transform.is_noop() {
                 src = self.effect_chain(passes, &t.fx, src, std::slice::from_ref(&clip.transform), now, inputs);
             }
             src = self.effect_chain(passes, &t.fx, src, &clip.effects, now, inputs);
+            self.heads_of(None, target);
             if src.id != target.id {
                 passes.push(Self::blend_pass(target, &src, &src, MODE_MIX, 0.0));
             }
@@ -1286,6 +1342,7 @@ impl Engine {
         let Some(g) = comp.groups.get(group) else { return cur };
         let src = self.effect_chain(passes, &t.fx, t.group[slot].clone(), &g.effects, now, inputs);
         self.write_route(passes, RouterInput::Group(group), &src);
+        self.write_shared(passes, Shared::Group(group), &src);
         passes.push(Self::comp_blend_pass(
             &t.comp[1 - cur],
             &t.comp[cur],
@@ -1395,6 +1452,12 @@ impl Engine {
         let beat = inputs.beat;
         let mut passes = vec![Pass::clear(&t.comp[0], wgpu::Color::BLACK)];
         self.keep_routes(comp, preview);
+        // A shared layer or group that doesn't draw this frame is sent transparent.
+        for (what, shared) in &self.shared {
+            if *what != Shared::Output {
+                passes.push(Pass::clear(shared, TRANSPARENT));
+            }
+        }
         self.previewed = false;
         let mut cur = 0;
         // The group being mixed (index, ping-pong slot), if any. A group's layers are mixed
@@ -1446,7 +1509,11 @@ impl Engine {
             if !layer.transform.is_noop() {
                 src = self.effect_chain(&mut passes, &t.fx, src, std::slice::from_ref(&layer.transform), now, inputs);
             }
+            // A layer's X-Ray follows the head of the clip it is showing.
+            let showing = incoming.or(outgoing).map(|(clip, _)| clip.id);
+            self.heads_of(showing, &t.clip_a);
             let mut src = self.effect_chain(&mut passes, &t.fx, src, &layer.effects, now, inputs);
+            self.heads_of(None, &t.clip_a);
             if let Some(ov) = layer.overlay.as_ref().filter(|o| o.visible()) {
                 src = self.draw_overlay(&mut passes, &t, ov, src, now, inputs);
             }
@@ -1456,6 +1523,7 @@ impl Engine {
             }
             let src = &src;
             self.write_route(&mut passes, RouterInput::Layer(layer_index), src);
+            self.write_shared(&mut passes, Shared::Layer(layer_index), src);
             let mode = layer.blend.shader_id();
             match &mut open {
                 Some((_, slot)) => {
@@ -1479,9 +1547,7 @@ impl Engine {
         let mixed = self.effect_chain(&mut passes, &t.fx, t.comp[cur].clone(), &comp.effects, now, inputs);
         self.write_route(&mut passes, RouterInput::Composition, &mixed);
         passes.push(Self::blend_pass(&t.output, &mixed, &mixed, MODE_MASTER, comp.master_value(inputs)));
-        if let Some(shared) = &self.shared {
-            passes.push(Self::blend_pass(shared, &t.output, &t.output, MODE_MIX, 0.0));
-        }
+        self.write_shared(&mut passes, Shared::Output, &t.output);
         // A clip that is on screen was copied into the preview, with its effects, as it was
         // drawn. Any other previewed clip is drawn here, through its own effects.
         if let Some((clip, started)) = self.audition.take() {
@@ -1574,6 +1640,11 @@ impl Engine {
             self.queue.write_buffer(&self.fx_uniform_buf, 0, &fx_data);
         }
 
+        if let Some(Ok(xray)) = &mut self.xray {
+            xray.upload(&self.device, &self.queue, &passes);
+        }
+        let mut xray_draw = 0;
+
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("openvj frame") });
         let mut fx_block = 0;
@@ -1599,6 +1670,12 @@ impl Engine {
             });
             match &p.draw {
                 Draw::Clear | Draw::Milk { .. } => {}
+                Draw::Xray { draws, src } => {
+                    if let Some(Ok(xray)) = &self.xray {
+                        xray.draw(&self.device, &self.sampler, &mut rp, src, draws, xray_draw);
+                    }
+                    xray_draw += draws.len();
+                }
                 Draw::Builtin(kind) => {
                     let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
@@ -1672,7 +1749,7 @@ impl Engine {
     }
 
     /// Reads a display target back to the CPU as tightly packed RGBA8 (BGRA8 for
-    /// [`Engine::shared_output`]). Blocks; for tests and snapshots.
+    /// [`Engine::shared`]). Blocks; for tests and snapshots.
     pub fn read_target(&self, target: &Target) -> Vec<u8> {
         assert!(matches!(target.format, LDR | SHARE), "only display targets can be read back");
         let (w, h) = (target.width, target.height);
@@ -2375,6 +2452,100 @@ mod tests {
         assert_eq!(px(&e, 4, 16), [0, 255, 0]);
     }
 
+    /// A head looking straight out of a `w` wide picture: `px_per_cm` sets its size.
+    fn facing_head(w: f32, h: f32, centre: [f32; 2], px_per_cm: f32) -> openvj_core::xray::HeadFit {
+        let s = px_per_cm / w;
+        openvj_core::xray::HeadFit {
+            rows: [[s, 0.0, 0.0, centre[0]], [0.0, -s, 0.0, centre[1] * h / w], [0.0, 0.0, -s, 0.0]],
+            aspect: h / w,
+            jaw: 0.5,
+        }
+    }
+
+    #[test]
+    fn xray_draws_over_a_tracked_head_only() {
+        let (w, h) = (160usize, 90usize);
+        let Some(mut e) = engine(w as u32, h as u32) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let mut comp = Composition::new(w as u32, h as u32, 1, 1);
+        let grey = comp.set_clip(0, 0, ClipSource::Image { path: "face.png".into() }).unwrap();
+        e.set_media_frame(grey, 2, 2, &[90, 90, 90, 255].repeat(4));
+        comp.trigger(0, 0, 0.0);
+        e.render(&comp, 0.1, &inputs(0.1), None);
+        let plain = e.read_target(e.output());
+        let plain_passes = e.last_pass_count();
+
+        // Without a head the effect costs nothing and changes nothing.
+        comp.layers[0].clips[0].as_mut().unwrap().effects.push(Effect::new(openvj_core::xray::XRAY_ID));
+        e.render(&comp, 0.1, &inputs(0.1), None);
+        assert_eq!(e.read_target(e.output()), plain);
+        assert_eq!(e.last_pass_count(), plain_passes);
+
+        // The picture is square and the target wide, so the picture's middle band shows.
+        // A head at its centre, 3.2 px a cm: about 50 px wide on a 160 px wide target.
+        e.set_head(grey, Some(facing_head(2.0, 2.0, [0.5, 0.5], 2.0 / 50.0)));
+        assert!(e.has_head(grey));
+        let at = |px: &[u8], x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32, px[i + 3] as i32]
+        };
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.xray_error(), None);
+        let lit = e.read_target(e.output());
+        if let Ok(path) = std::env::var("OPENVJ_XRAY_DUMP") {
+            image::save_buffer(path, &lit, w as u32, h as u32, image::ColorType::Rgba8).unwrap();
+        }
+        // Far from the head the picture is untouched, and it stays opaque everywhere.
+        for (x, y) in [(3, 3), (156, 86), (8, 45), (150, 45)] {
+            assert_eq!(at(&lit, x, y), at(&plain, x, y), "at {x},{y}");
+        }
+        assert!(lit.chunks(4).all(|p| p[3] == 255));
+        // Over the head the layers show: many pixels differ from the plain picture, some
+        // darker (the veil), some brighter (the glow).
+        let changed = |px: &[u8]| {
+            let (mut darker, mut brighter) = (0, 0);
+            for (a, b) in px.chunks(4).zip(plain.chunks(4)) {
+                let d: i32 = (0..3).map(|i| a[i] as i32 - b[i] as i32).sum();
+                darker += (d < -20) as usize;
+                brighter += (d > 20) as usize;
+            }
+            (darker, brighter)
+        };
+        let (darker, brighter) = changed(&lit);
+        assert!(darker > 100 && brighter > 300, "{darker} darker, {brighter} brighter");
+
+        // Real me all the way up takes the veil away; with every layer off nothing is added.
+        let fx = |comp: &mut Composition, key: &str, v: f32| {
+            comp.layers[0].clips[0].as_mut().unwrap().effects[0].param_mut(key).unwrap().value = v
+        };
+        fx(&mut comp, "real", 1.0);
+        for layer in ["skull", "brain", "eyes", "outline"] {
+            fx(&mut comp, layer, 0.0);
+        }
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.read_target(e.output()), plain);
+
+        // The skull flashes on the beat: brighter right on it than just before the next.
+        fx(&mut comp, "skull", 1.0);
+        let light = |e: &mut Engine, comp: &Composition, beat: f64| {
+            e.render(comp, 0.5, &ModInputs { beat, ..Default::default() }, None);
+            e.read_target(e.output()).chunks(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>()
+        };
+        let (on, off) = (light(&mut e, &comp, 8.0), light(&mut e, &comp, 8.95));
+        assert!(on > off + 2000, "on the beat {on}, between beats {off}");
+
+        // On the layer instead of the clip, it follows the clip the layer shows.
+        let moved = comp.layers[0].clips[0].as_mut().unwrap().effects.remove(0);
+        comp.layers[0].effects.push(moved);
+        let on_layer = light(&mut e, &comp, 8.0);
+        assert!(on_layer.abs_diff(on) < 500 && on_layer > off + 2000, "{on_layer} on the layer, {on} on the clip");
+        e.set_head(grey, None);
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.read_target(e.output()), plain);
+    }
+
     #[test]
     fn clip_effects_and_transform() {
         let Some(mut e) = engine(32, 32) else {
@@ -2497,22 +2668,60 @@ mod tests {
         comp.set_clip(0, 0, ClipSource::Generator { kind: GeneratorKind::ALL[0] }).unwrap();
         comp.trigger(0, 0, 0.0);
         e.render(&comp, 0.05, &inputs(0.05), None);
-        assert!(e.shared_output().is_none(), "off unless asked for");
+        assert!(e.shared(Shared::Output).is_none(), "off unless asked for");
 
-        e.set_shared_output(true);
+        e.share([Shared::Output]);
         e.render(&comp, 0.05, &inputs(0.05), None);
         let rgba = e.read_target(e.output());
-        let bgra = e.read_target(e.shared_output().unwrap());
+        let bgra = e.read_target(e.shared(Shared::Output).unwrap());
         let swapped: Vec<u8> = bgra.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         let worst = rgba.iter().zip(&swapped).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         assert!(worst <= 1, "BGRA copy differs by {worst}");
         assert!(mean(&rgba).iter().any(|c| *c > 1.0), "the generator drew something");
 
         e.resize(32, 18);
-        let shared = e.shared_output().unwrap();
+        let shared = e.shared(Shared::Output).unwrap();
         assert_eq!((shared.texture.width(), shared.texture.height()), (32, 18));
-        e.set_shared_output(false);
-        assert!(e.shared_output().is_none());
+        e.share([]);
+        assert!(e.shared(Shared::Output).is_none());
+    }
+
+    #[test]
+    fn shared_layers_and_groups_are_sent_before_their_faders() {
+        let Some(mut e) = engine(64, 36) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let mut comp = Composition::new(64, 36, 3, 1);
+        for l in 0..3 {
+            comp.set_clip(l, 0, ClipSource::Generator { kind: GeneratorKind::ALL[0] }).unwrap();
+            comp.trigger(l, 0, 0.0);
+        }
+        e.share([Shared::Layer(1)]);
+        e.render(&comp, 0.05, &inputs(0.05), None);
+        let full = mean(&e.read_target(e.shared(Shared::Layer(1)).unwrap()));
+        assert!(full.iter().any(|c| *c > 1.0), "the layer's picture is shared: {full:?}");
+
+        // The fader doesn't reach the shared picture, so a hidden layer can still be sent.
+        comp.layers[1].opacity = 0.0;
+        e.render(&comp, 0.05, &inputs(0.05), None);
+        let faded = mean(&e.read_target(e.shared(Shared::Layer(1)).unwrap()));
+        assert!(full.iter().zip(&faded).all(|(a, b)| (a - b).abs() < 1.0), "{full:?} vs {faded:?}");
+
+        // A bypassed layer is sent transparent.
+        comp.layers[1].bypass = true;
+        e.render(&comp, 0.05, &inputs(0.05), None);
+        let off = mean(&e.read_target(e.shared(Shared::Layer(1)).unwrap()));
+        assert!(off.iter().all(|c| *c < 0.5), "transparent while bypassed: {off:?}");
+
+        // A group is sent as its layers mixed, and nothing is kept once nobody asks.
+        comp.layers[1].bypass = false;
+        comp.group_layers(&[1, 2]);
+        e.share([Shared::Group(0)]);
+        e.render(&comp, 0.05, &inputs(0.05), None);
+        assert!(e.shared(Shared::Layer(1)).is_none());
+        let group = mean(&e.read_target(e.shared(Shared::Group(0)).unwrap()));
+        assert!(group.iter().any(|c| *c > 1.0), "the group's picture is shared: {group:?}");
     }
 
     #[test]
@@ -2988,6 +3197,60 @@ mod tests {
         e.render(&comp, 0.0, &inputs(0.0), None);
         let m = mean(&e.read_target(e.output()));
         assert!(m[0] < 1.0 && m[1] < 1.0 && (m[2] - 127.5).abs() < 3.0, "silence: {m:?}");
+        set_library(EffectLibrary::builtin());
+    }
+
+    #[test]
+    fn audio_detail_reaches_shaders() {
+        use openvj_core::{AudioDetail, EffectLibrary, EffectType, MusicalKey, isf::EffectDef, set_library};
+        let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut e) = engine(32, 32) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        // Red: kick; green: the A pitch class; blue: the key's place on the wheel; alpha is
+        // unused. A second shader checks the bands, shape and Ghost Arcade's centroid.
+        let shaders = [
+            ("detail_a", "gl_FragColor = vec4(AUDIO_EVENTS.x, AUDIO_CHROMA2.y, AUDIO_KEY.w, 1.0);"),
+            ("detail_b", "gl_FragColor = vec4(AUDIO_BANDS_LO.x, AUDIO_BANDS_HI.z, audioSpectralCentroid, 1.0);"),
+            ("detail_c", "gl_FragColor = vec4(AUDIO_KEY.x, AUDIO_KEY.y, AUDIO_EVENTS.w, 1.0);"),
+        ];
+        let types = shaders
+            .iter()
+            .map(|(id, body)| {
+                let def = EffectDef::parse(&format!("/*{{ \"INPUTS\": [] }}*/ void main() {{ {body} }}"), id).unwrap();
+                check_effect(&def).unwrap();
+                std::sync::Arc::new(EffectType::new(def, None))
+            })
+            .collect();
+        set_library(EffectLibrary::with(Vec::new(), Vec::new()).with_generators(types));
+        let mut i = inputs(0.0);
+        let mut chroma = [0.0; 12];
+        chroma[9] = 1.0;
+        i.detail = AudioDetail {
+            bands: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5],
+            kick: 1.0,
+            brightness: 0.25,
+            chroma,
+            note: 6,
+            key: Some(MusicalKey { tonic: 9, minor: true }),
+            key_confidence: 0.8,
+            ..Default::default()
+        };
+        let expect = [[255.0, 255.0, 255.0 * 7.0 / 12.0], [255.0, 127.5, 63.75], [191.25, 255.0, 127.5]];
+        for ((id, _), want) in shaders.iter().zip(expect) {
+            let mut comp = Composition::new(32, 32, 1, 1);
+            comp.set_clip(0, 0, ClipSource::isf(id)).unwrap();
+            comp.trigger(0, 0, 0.0);
+            e.render(&comp, 0.0, &i, None);
+            let m = mean(&e.read_target(e.output()));
+            for c in 0..3 {
+                assert!((m[c] - want[c]).abs() < 3.0, "{id}: {m:?}, expected {want:?}");
+            }
+            e.render(&comp, 0.0, &inputs(0.0), None);
+            let m = mean(&e.read_target(e.output()));
+            assert!(m[0] < 1.0 && m[1] < 1.0 && m[2] < 1.0, "{id} in silence: {m:?}");
+        }
         set_library(EffectLibrary::builtin());
     }
 
