@@ -3,9 +3,10 @@
 //! picture on with straight alpha like every other clip.
 
 use openvj_core::shapes::{LINK_IMAGE, LINK_PICTURE, LINK_POOL, MAX_SHAPES, SHAPE_IMAGE, ShapesFrame};
-use openvj_core::{ColourPool, ColourPools, Effect, Link, ModInputs};
+use openvj_core::{ColourPool, ColourPools, Effect, Link};
 
 use super::{Engine, HDR, LDR, Pass, Pipeline, TRANSPARENT, Target, Uniforms};
+use crate::visual::{FrameCx, Visual, VisualIo};
 
 /// Texels in the colour pool strip.
 const STRIP: u32 = 256;
@@ -98,45 +99,44 @@ impl Engine {
         }
         self.active_pool = pools.active.min(pools.pools.len().saturating_sub(1));
     }
+}
 
-    /// The strip of the pool a Shapes clip picks from: the one it names, else the active one.
-    fn pool_view(&self, generator: &Effect) -> Option<wgpu::TextureView> {
-        let named = match generator.links.get(LINK_POOL) {
-            Some(Link::Pool { name }) => {
-                self.pool_strips.iter().find(|s| s.shown.as_ref().is_some_and(|p| p.name == *name))
-            }
-            _ => None,
-        };
-        named.or_else(|| self.pool_strips.get(self.active_pool)).map(|s| s.view.clone())
-    }
+/// The strip of the pool a Shapes clip picks from: the one it names, else the active one.
+fn pool_view(strips: &[PoolStrip], active: usize, generator: &Effect) -> Option<wgpu::TextureView> {
+    let named = match generator.links.get(LINK_POOL) {
+        Some(Link::Pool { name }) => strips.iter().find(|s| s.shown.as_ref().is_some_and(|p| p.name == *name)),
+        _ => None,
+    };
+    named.or_else(|| strips.get(active)).map(|s| s.view.clone())
+}
 
-    /// The passes that draw a Shapes clip into `target`.
-    pub(super) fn shapes_passes(
-        &mut self,
-        passes: &mut Vec<Pass>,
-        generator: &Effect,
-        inputs: &ModInputs,
-        target: &Target,
-    ) {
+/// A Shapes clip: one instanced draw of every copy into a leased picture, premultiplied,
+/// then a pass that hands the result to `io.dst`. It keeps nothing between frames.
+pub(crate) struct ShapesVisual;
+
+impl Visual for ShapesVisual {
+    /// `None` when there is nothing to draw: the Image shape with no file chosen yet.
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let (generator, inputs) = (io.fx()?, io.inputs);
+        let target = io.dst?;
         let frame = ShapesFrame::new(&generator.values(inputs), inputs);
         let size = (target.width, target.height);
-        let scratch = self.pool.lease(&self.gpu.device, size.0, size.1, HDR);
+        let scratch = cx.pool.lease(&cx.gpu.device, size.0, size.1, HDR);
         // Colours: a picture's pixels at each copy's place, or picks from a pool.
         let picture = match generator.links.get(LINK_PICTURE) {
-            Some(Link::File { path }) => Some(self.assets.imported_view(&self.gpu, path)),
-            Some(Link::Router { input }) => self.routes.get(input).map(|r| r.view.clone()),
+            Some(Link::File { path }) => Some(cx.assets.imported_view(cx.gpu, path)),
+            Some(Link::Router { input }) => cx.routes.get(input).map(|r| r.view.clone()),
             _ => None,
         };
         let from_picture = picture.is_some();
-        let colours = picture.or_else(|| self.pool_view(generator));
+        let colours = picture.or_else(|| pool_view(cx.strips, cx.active_pool, generator));
         let image = match generator.links.get(LINK_IMAGE) {
-            Some(Link::File { path }) if frame.shape == SHAPE_IMAGE => Some(self.assets.imported_view(&self.gpu, path)),
+            Some(Link::File { path }) if frame.shape == SHAPE_IMAGE => Some(cx.assets.imported_view(cx.gpu, path)),
             _ => None,
         };
         if frame.shape == SHAPE_IMAGE && image.is_none() {
             // The Image shape with no file chosen yet draws nothing.
-            passes.push(Pass::clear(target, TRANSPARENT));
-            return;
+            return None;
         }
         let count = frame.count.min(MAX_SHAPES);
         let uniforms = Uniforms {
@@ -154,8 +154,8 @@ impl Engine {
         draw.vertices = 6;
         // Sphere draws its far half, then its near half.
         draw.instances = if frame.layout == 5 { count * 2 } else { count };
-        passes.push(draw);
-        passes.push(Pass::builtin(
+        cx.passes.push(draw);
+        cx.passes.push(Pass::builtin(
             Some(Pipeline::Unpremultiply),
             target,
             TRANSPARENT,
@@ -163,6 +163,7 @@ impl Engine {
             Some(scratch.view.clone()),
             None,
         ));
-        self.pool.release(&scratch);
+        cx.pool.release(&scratch);
+        Some(target.clone())
     }
 }

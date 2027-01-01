@@ -67,7 +67,8 @@ impl Visual for IsfVisual {
     /// Records the file's passes. The last one draws straight into `io.dst` when given, else
     /// into the file's own buffer or a leased picture.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { src, dst, fx, time, inputs, .. } = *io;
+        let VisualIo { src, dst, time, inputs, .. } = *io;
+        let fx = io.fx()?;
         let ty = fx.ty()?;
         let compiled = cx.assets.compiled(cx.gpu, &ty)?;
         let imported: Vec<(String, wgpu::TextureView)> = ty

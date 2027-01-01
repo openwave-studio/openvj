@@ -3,91 +3,6 @@
 use super::*;
 
 impl Engine {
-    /// Records a MilkDrop clip's frame, once per frame, and returns the texture holding it.
-    /// `full` asks for a composition-size picture (layer, preview) rather than a thumbnail.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn milk_passes(
-        &mut self,
-        passes: &mut Vec<Pass>,
-        clip: &Clip,
-        preset: &str,
-        time: f64,
-        inputs: &ModInputs,
-        full: bool,
-    ) -> Option<Target> {
-        let found = milkdrop::resolve(preset)?;
-        let size = self.size();
-        let (now, frame_no, rate) = (self.now, self.frame_no, self.pcm_rate);
-        // A clip that just left the screen keeps its full-size engine for a moment, so its
-        // thumbnail doesn't restart the preset.
-        let full =
-            full || self.milk.get(&clip.id).is_some_and(|m| m.full && now - m.last_full < milkdrop::FULL_HOLD_SECS);
-        if self.milk.get(&clip.id).is_none_or(|m| !m.fits(size, full, rate)) {
-            match MilkClip::new(&self.gpu.device, &self.gpu.queue, size, full, rate) {
-                Ok(m) => {
-                    self.milk.insert(clip.id, m);
-                }
-                Err(e) => {
-                    eprintln!("MilkDrop engine failed to start: {e}");
-                    return None;
-                }
-            }
-        }
-        let m = self.milk.get_mut(&clip.id)?;
-        if full {
-            m.last_full = now;
-        }
-        m.load(&found);
-        if !m.is_ready() {
-            return None;
-        }
-        if m.rendered != frame_no {
-            m.rendered = frame_no;
-            let sensitivity = clip.param_values(inputs)[openvj_core::MILK_SENSITIVITY] * 2.0;
-            m.push_audio(&self.pcm, sensitivity * self.pcm_gain);
-            passes.push(Pass {
-                draw: Draw::Custom(m.step(time)),
-                target: m.target.view.clone(),
-                format: m.target.format,
-                clear: TRANSPARENT,
-                uniforms: Uniforms::default(),
-                a: None,
-                b: None,
-                vertices: 3,
-                instances: 1,
-            });
-        }
-        Some(m.target.clone())
-    }
-
-    pub(crate) fn clip_pass(&self, clip: &Clip, time: f64, inputs: &ModInputs, target: &Target) -> Pass {
-        let mut u = Uniforms {
-            res: [target.width as f32, target.height as f32],
-            // Keep f32 precision for long sets.
-            time: (time % 3600.0) as f32,
-            beat: (inputs.beat % 1024.0) as f32,
-            params: clip.param_values(inputs),
-            uv_scale: [1.0, 1.0],
-            ..Default::default()
-        };
-        match &clip.source {
-            ClipSource::Generator { kind } => {
-                u.kind = kind.shader_id();
-                Pass::builtin(Some(Pipeline::Generator), target, TRANSPARENT, u, None, None)
-            }
-            // Files and live inputs both arrive as uploaded frames.
-            _ => match self.media.get(&clip.id) {
-                Some(m) => {
-                    u.uv_scale = cover_scale(m.width, m.height, target.width, target.height);
-                    u.mode = m.mode;
-                    u.crop = m.crop;
-                    Pass::builtin(Some(Pipeline::Media), target, TRANSPARENT, u, Some(m.view.clone()), m.chroma.clone())
-                }
-                None => Pass::clear(target, TRANSPARENT),
-            },
-        }
-    }
-
     /// Draws a clip into `target`. `slot` tells apart the places one clip is drawn in a frame
     /// (layer, preview, thumbnail), so each keeps its own ISF feedback state.
     #[allow(clippy::too_many_arguments)]
@@ -100,38 +15,24 @@ impl Engine {
         target: &Target,
         slot: u64,
     ) {
-        if let ClipSource::Router { input } = &clip.source {
-            match self.routes.get(input) {
-                Some(route) => passes.push(Self::blend_pass(target, route, route, MODE_MIX, 1.0)),
-                None => passes.push(Pass::clear(target, TRANSPARENT)),
-            }
-            return;
-        }
-        if let ClipSource::Milkdrop { preset } = &clip.source {
-            match self.milk_passes(passes, clip, preset, time, inputs, slot != 2) {
-                Some(out) => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
-                None => passes.push(Pass::clear(target, TRANSPARENT)),
-            }
-            return;
-        }
-        let ClipSource::Isf { generator } = &clip.source else {
-            passes.push(self.clip_pass(clip, time, inputs, target));
-            return;
+        use visual::{Key, What};
+        let (what, key, hdr_only) = match &clip.source {
+            // ISF pipelines draw in HDR. Shapes draws into either format.
+            ClipSource::Isf { generator } => (
+                What::Effect(generator),
+                Key::Fx(generator.uid ^ (slot << 56)),
+                generator.kind != openvj_core::shapes::SHAPES_ID,
+            ),
+            source => (What::Clip(clip), Key::Clip(clip.id, std::mem::discriminant(source)), false),
         };
-        if generator.kind == openvj_core::shapes::SHAPES_ID {
-            self.shapes_passes(passes, generator, inputs, target);
-            return;
-        }
-        let key = generator.uid ^ (slot << 56);
         let blank = self.gpu.blank.clone();
-        // ISF pipelines draw in HDR; LDR targets (preview, thumbnails) get a same-size HDR
-        // stand-in and a copy.
-        let dst = if target.format == HDR {
+        // LDR targets (preview, thumbnails) get a same-size HDR stand-in and a copy.
+        let dst = if target.format == HDR || !hdr_only {
             target.clone()
         } else {
             self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
         };
-        match self.run_visual(passes, generator, key, &blank, Some(&dst), time, inputs) {
+        match self.run_visual(passes, what, key, &blank, Some(&dst), time, inputs, slot != 2) {
             Some(out) if out.id != target.id => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
             Some(_) => {}
             None => passes.push(Pass::clear(target, TRANSPARENT)),
@@ -194,21 +95,22 @@ impl Engine {
         Pass::builtin(Some(Pipeline::Blend), target, TRANSPARENT, u, Some(a.view.clone()), Some(b.view.clone()))
     }
 
-    /// Records one frame of the visual `fx` names: the instance `key`, made on first use and
+    /// Records one frame of the visual `what` names: the instance `key`, made on first use and
     /// kept while it is used every frame. See [`visual::Visual::record`] for the result.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_visual(
         &mut self,
         passes: &mut Vec<Pass>,
-        fx: &Effect,
-        key: u64,
+        what: visual::What<'_>,
+        key: visual::Key,
         src: &Target,
         dst: Option<&Target>,
         time: f64,
         inputs: &ModInputs,
+        full: bool,
     ) -> Option<Target> {
         self.fx_seen.insert(key);
-        let visual = self.instances.entry(key).or_insert_with(|| visual::make(fx));
+        let visual = self.instances.entry(key).or_insert_with(|| visual::make(what));
         let mut cx = visual::FrameCx {
             gpu: &self.gpu,
             assets: &mut self.assets,
@@ -216,8 +118,18 @@ impl Engine {
             passes,
             spectrum: &self.spectrum_view,
             shadertoy_audio: &self.shadertoy_audio_view,
+            routes: &self.routes,
+            strips: &self.pool_strips,
+            active_pool: self.active_pool,
+            media: &self.media,
+            pcm: &self.pcm,
+            pcm_rate: self.pcm_rate,
+            pcm_gain: self.pcm_gain,
+            now: self.now,
+            frame_no: self.frame_no,
+            size: (self.targets.output.width, self.targets.output.height),
         };
-        visual.record(&mut cx, &visual::VisualIo { src, dst, fx, time, inputs, head: self.head_now })
+        visual.record(&mut cx, &visual::VisualIo { src, dst, what, time, inputs, head: self.head_now, full })
     }
 
     /// Runs `src` through the enabled effects of a chain and returns the target holding the
@@ -235,7 +147,16 @@ impl Engine {
         inputs: &ModInputs,
     ) -> Target {
         for fx in chain.iter().filter(|fx| fx.enabled) {
-            let out = self.run_visual(passes, fx, fx.uid, &src, None, now, inputs);
+            let out = self.run_visual(
+                passes,
+                visual::What::Effect(fx),
+                visual::Key::Fx(fx.uid),
+                &src,
+                None,
+                now,
+                inputs,
+                true,
+            );
             let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
             let next = if mix >= 0.999 {
@@ -512,17 +433,18 @@ impl Engine {
         }
         // Effects and generators that didn't run this frame lose their feedback buffers.
         let seen = std::mem::take(&mut self.fx_seen);
-        self.instances.retain(|uid, _| seen.contains(uid));
-        // MilkDrop engines live as long as their clip plays a preset.
+        // A visual with an owner (a MilkDrop engine) lives as long as its clip plays it.
         let job = self.thumbnails.job_clip();
         let audition = self.audition.as_ref().map(|(c, _)| c.id);
-        self.milk.retain(|id, _| {
-            Some(*id) == job
-                || Some(*id) == audition
-                || comp
-                    .find_clip(*id)
-                    .and_then(|(l, c)| comp.clip(l, c))
-                    .is_some_and(|c| matches!(c.source, ClipSource::Milkdrop { .. }))
+        self.instances.retain(|key, v| {
+            seen.contains(key)
+                || v.owner().is_some_and(|id| {
+                    Some(id) == job
+                        || Some(id) == audition
+                        || comp.find_clip(id).and_then(|(l, c)| comp.clip(l, c)).is_some_and(
+                            |c| matches!(key, visual::Key::Clip(_, d) if *d == std::mem::discriminant(&c.source)),
+                        )
+                })
         });
         self.pcm.clear();
 
