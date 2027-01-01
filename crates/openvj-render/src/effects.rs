@@ -65,6 +65,8 @@ pub(crate) struct IsfAudio {
     pub wave_view: wgpu::TextureView,
     fft: wgpu::Texture,
     pub fft_view: wgpu::TextureView,
+    /// This frame's spectrum levels, 0..1 from low to high, for visuals that keep a history.
+    pub levels: Vec<f32>,
 }
 
 impl IsfAudio {
@@ -83,7 +85,7 @@ impl IsfAudio {
         };
         let (wave, fft) = (make("isf audio waveform"), make("isf audio spectrum"));
         let (wave_view, fft_view) = (wave.create_view(&Default::default()), fft.create_view(&Default::default()));
-        Self { wave, wave_view, fft, fft_view }
+        Self { wave, wave_view, fft, fft_view, levels: vec![0.0; SPECTRUM_BINS as usize] }
     }
 }
 
@@ -91,6 +93,9 @@ impl IsfAudio {
 #[derive(Default)]
 pub(crate) struct IsfVisual {
     state: FxState,
+    /// Stands in when the file turns out to be a fosfora one: an instance made before the
+    /// effect folders were read can't know yet.
+    fosfora: Option<Box<crate::fosfora::FosforaVisual>>,
 }
 
 impl Visual for IsfVisual {
@@ -100,6 +105,9 @@ impl Visual for IsfVisual {
         let VisualIo { src, dst, time, inputs, pictures, .. } = *io;
         let fx = io.fx()?;
         let ty = fx.ty()?;
+        if ty.def.fosfora.is_some() {
+            return self.fosfora.get_or_insert_default().record(cx, io);
+        }
         let compiled = cx.assets.compiled(cx.gpu, &ty)?;
         let imported: Vec<(String, wgpu::TextureView)> = ty
             .def
@@ -290,6 +298,9 @@ impl Visual for IsfVisual {
 impl Engine {
     /// Why an effect type can't run (its GLSL didn't compile), once it has been tried.
     pub fn effect_error(&self, kind: &str) -> Option<&str> {
+        if let Some(e) = self.assets.fosfora.as_ref().and_then(|f| f.error(kind)) {
+            return Some(e);
+        }
         self.assets.compiled.get(kind)?.1.as_ref().err().map(String::as_str)
     }
 
@@ -299,6 +310,10 @@ impl Engine {
     pub fn set_spectrum(&mut self, bins: Option<&[[f32; 4]]>) {
         if bins.is_none() && self.spectrum_silent {
             return;
+        }
+        self.isf_audio.levels.fill(0.0);
+        for (l, b) in self.isf_audio.levels.iter_mut().zip(bins.unwrap_or_default()) {
+            *l = b[0].clamp(0.0, 1.0);
         }
         let mut texels = vec![[0u8, 0, 0, 128]; SPECTRUM_BINS as usize];
         for (t, b) in texels.iter_mut().zip(bins.unwrap_or_default()) {

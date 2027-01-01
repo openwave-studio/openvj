@@ -6,6 +6,8 @@ Packs (see PACKS below):
     .glsl files that openVJ reads as they are
   - vidvox: the ISF collection VDMX ships (https://github.com/Vidvox/ISF-Files)
   - gnomalab: Gnomalab's VDMX ISF Effects Suite (https://github.com/Gnomalab/VDMX-ISF-Effects-Suite)
+  - fosfora: the pieces of fosfora that need no GPU particles (https://github.com/kevinraymond/fosfora),
+    .pfx files with WGSL shaders that openVJ reads as they are (MIT or Apache 2.0)
 
 Each pack gets its own folder, which is the pack's name in openVJ's library, with the
 upstream LICENSE and a NOTICE.md. Files are copied unchanged.
@@ -66,7 +68,93 @@ PACKS = {
     },
 }
 
+# fosfora's pieces are not ISF: `.pfx` files with WGSL shaders, which openVJ hosts as they are.
+FOSFORA = {
+    "title": "fosfora",
+    "repo": "https://github.com/kevinraymond/fosfora.git",
+    "url": "https://github.com/kevinraymond/fosfora",
+    "commit": "96497a6d95385bd18f767f2b99db4c0711e88ce7",
+    # Shared shader libraries every piece is compiled with, and the finish (bloom, tone map).
+    "libs": ["noise", "palette", "sdf", "tonemap", "chronoflow", "overlay_lib"],
+    "builtin": ["bloom_extract", "bloom_blur", "post_composite"],
+}
+
 SHADERS = Path("shaders")
+
+
+def import_fosfora(src: Path) -> int:
+    """Copies the pieces that need no GPU particles into shaders/fosfora: `<name>.pfx` at
+    the top (so the folder is the pack), their shaders under shaders/."""
+    out = SHADERS / "fosfora"
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "shaders" / "lib").mkdir(parents=True)
+    (out / "shaders" / "builtin").mkdir()
+    commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    kept, waiting = {}, []
+    for path in sorted((src / "assets" / "effects").glob("*.pfx")):
+        pfx = json.loads(path.read_text())
+        if pfx.get("hidden"):
+            continue
+        if pfx.get("particles"):
+            waiting.append((path.name, pfx["name"]))
+            continue
+        shutil.copy(path, out / path.name)
+        kept[out / path.name] = pfx
+        for shader in [p["shader"] for p in pfx.get("passes", [])] or [pfx["shader"]]:
+            shutil.copy(src / "assets" / "shaders" / shader, out / "shaders" / shader)
+    for lib in FOSFORA["libs"]:
+        shutil.copy(src / "assets" / "shaders" / "lib" / f"{lib}.wgsl", out / "shaders" / "lib")
+    for name in FOSFORA["builtin"]:
+        shutil.copy(src / "assets" / "shaders" / "builtin" / f"{name}.wgsl", out / "shaders" / "builtin")
+    for licence in ("LICENSE-MIT", "LICENSE-APACHE"):
+        shutil.copy(src / licence, out / licence)
+
+    check = subprocess.run(
+        ["cargo", "run", "--quiet", "-p", "openvj-render", "--example", "check_isf", "--", str(SHADERS)],
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode not in (0, 1):
+        sys.stderr.write(check.stderr)
+        return 1
+    broken = []
+    for line in check.stdout.splitlines():
+        if line.startswith("ERROR\t"):
+            _, p, msg = line.split("\t", 2)
+            if Path(p) in kept:
+                Path(p).unlink()
+                del kept[Path(p)]
+                broken.append((Path(p).name, msg))
+
+    lines = [
+        "# fosfora",
+        "",
+        f"These pieces come from [fosfora]({FOSFORA['url']}) (commit `{commit}`),",
+        "© 2025-2026 Kevin Raymond, under the MIT licence or the Apache licence 2.0, at your choice",
+        "(see LICENSE-MIT and LICENSE-APACHE in this folder). openVJ loads them at runtime as data",
+        "files: each `.pfx` file here with the WGSL shaders it names in `shaders/`. `shaders/lib`",
+        "holds fosfora's shared shader libraries and `shaders/builtin` its finish (bloom and the",
+        "final composite), which openVJ compiles in.",
+        "",
+        "Imported with `scripts/import-isf-packs.py --only fosfora`. Files are unchanged; the",
+        "`.pfx` files sit in `assets/effects` and the shaders in `assets/shaders` upstream.",
+        "",
+        f"## Included ({len(kept)} pieces)",
+        "",
+        "| File | Name | Kind |",
+        "| --- | --- | --- |",
+    ]
+    for p in sorted(kept):
+        reads_under = any("@backdrop" in q.get("inputs", []) for q in kept[p].get("passes", []))
+        lines.append(f"| {p.name} | {kept[p]['name']} | {'effect' if reads_under else 'generator'} |")
+    lines += ["", f"## Waiting for GPU particles ({len(waiting)} pieces)", ""]
+    lines += [", ".join(name for _, name in waiting) + "."]
+    lines += ["", f"## Left out: don't load in openVJ yet ({len(broken)} files)", ""]
+    lines += [f"- `{p}`: {m}" for p, m in sorted(broken)]
+    (out / "NOTICE.md").write_text("\n".join(lines) + "\n")
+    print(f"fosfora: {len(kept)} pieces in {out}, {len(waiting)} waiting for particles, {len(broken)} left out")
+    return 0
 
 
 def header(src: str) -> dict:
@@ -94,12 +182,17 @@ def fetch(pack: dict, tmp: Path, name: str) -> Path:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=sorted(PACKS), action="append", help="import just this pack")
+    ap.add_argument("--only", choices=sorted([*PACKS, "fosfora"]), action="append", help="import just this pack")
     ap.add_argument("--src", action="append", default=[], metavar="PACK=DIR", help="an existing checkout of a pack")
     args = ap.parse_args()
     checkouts = dict(s.split("=", 1) for s in args.src)
-    names = args.only or sorted(PACKS)
+    names = args.only or sorted([*PACKS, "fosfora"])
     tmp = Path(tempfile.mkdtemp(prefix="isf-packs-"))
+    if "fosfora" in names:
+        names.remove("fosfora")
+        src = Path(checkouts["fosfora"]) if "fosfora" in checkouts else fetch(FOSFORA, tmp, "fosfora")
+        if import_fosfora(src):
+            return 1
 
     kept = {}  # pack -> {out path: header}
     sources = {}  # pack -> (checkout, commit)

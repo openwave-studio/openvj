@@ -11,6 +11,7 @@
 //! Effects are ISF files (see `openvj_core::isf`), compiled on first use by [`isf`].
 
 mod effects;
+mod fosfora;
 mod isf;
 mod mapping;
 mod media;
@@ -38,9 +39,12 @@ pub use crate::thumbnails::{LIBRARY_THUMB_SIZE, Thumbnail, ThumbnailSource, effe
 
 pub use wgpu;
 
-/// Checks that an effect's GLSL compiles, without a GPU. Effect folders use it so broken
+/// Checks that an effect's GLSL (or a fosfora file's WGSL) compiles, without a GPU. Effect folders use it so broken
 /// files show their error in the browser before anyone adds them.
 pub fn check_effect(def: &openvj_core::isf::EffectDef) -> Result<(), String> {
+    if let Some(pfx) = &def.fosfora {
+        return fosfora::check(def, pfx);
+    }
     isf::parse(def)?;
     isf::parse_vertex(def).map(|_| ())
 }
@@ -252,6 +256,8 @@ pub(crate) struct Assets {
     pub missing_images: HashSet<PathBuf>,
     /// The X-Ray effect's meshes and pipelines, loaded on first use (or why they couldn't be).
     pub xray: Option<Result<xray::Xray, String>>,
+    /// What fosfora visuals share: compiled files, the finish and the audio pictures.
+    pub fosfora: Option<Box<fosfora::Shared>>,
 }
 
 /// See [`Draw::Custom`].

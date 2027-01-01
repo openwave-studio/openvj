@@ -117,6 +117,7 @@ pub fn parse(source: &str, stem: &str) -> Result<EffectDef, String> {
         imported: Vec::new(),
         glsl,
         vertex: None,
+        fosfora: None,
     })
 }
 

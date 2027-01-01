@@ -45,6 +45,9 @@ pub struct EffectDef {
     pub glsl: String,
     /// The vertex shader from the `.vs` file beside the file, when there is one.
     pub vertex: Option<String>,
+    /// Set when the file is a fosfora `.pfx` rather than ISF: its passes, speed settings
+    /// and finish (see [`crate::fosfora`]). `glsl` is then empty.
+    pub fosfora: Option<crate::fosfora::Pfx>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -301,6 +304,7 @@ impl EffectDef {
             imported: parse_imported(obj.get("IMPORTED")),
             glsl: glsl.to_owned(),
             vertex: None,
+            fosfora: None,
         })
     }
 
