@@ -644,7 +644,8 @@ export component ModButton inherits Rectangle {
                     current: root.source == 0;
                     clicked => { root.picked(0); }
                 }
-                // Sources 1–5: band levels and overall Level; 6 up to first-tempo: hits.
+                // Sources 1–5: band levels and overall Level; 6 up to first-detail: hits;
+                // then kick, onset and the other detail sources up to first-tempo.
                 MenuHeading { text: "AUDIO LEVEL"; }
                 for i in 5: MenuItem {
                     text: ModNames.sources[i + 1];
@@ -653,11 +654,18 @@ export component ModButton inherits Rectangle {
                     clicked => { root.picked(i + 1); }
                 }
                 MenuHeading { text: "AUDIO HITS"; }
-                for i in ModNames.first-tempo - 6: MenuItem {
+                for i in ModNames.first-detail - 6: MenuItem {
                     text: ModNames.sources[i + 6];
                     current: root.source == i + 6;
                     dot: Theme.audio;
                     clicked => { root.picked(i + 6); }
+                }
+                MenuHeading { text: "AUDIO DETAIL"; }
+                for i in ModNames.first-tempo - ModNames.first-detail: MenuItem {
+                    text: ModNames.sources[i + ModNames.first-detail];
+                    current: root.source == i + ModNames.first-detail;
+                    dot: Theme.audio;
+                    clicked => { root.picked(i + ModNames.first-detail); }
                 }
                 MenuHeading { text: "TEMPO SYNC"; }
                 for i in ModNames.sources.length - ModNames.first-tempo: MenuItem {

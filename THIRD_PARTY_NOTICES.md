@@ -32,6 +32,18 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
+## fosfora audio analysis and kick model
+
+openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs` and `kick.rs`) includes code
+ported from [fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond: the
+kick detector and its trained model (`kick_model.json`, included unchanged), the key detector,
+and the band and brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
+under the MIT licence, reproduced in
+[packaging/licenses/fosfora-LICENSE-MIT.txt](packaging/licenses/fosfora-LICENSE-MIT.txt). The
+Creative Commons tracks the kick model was trained on are credited in
+[crates/openvj-audio/KICK_MODEL.md](crates/openvj-audio/KICK_MODEL.md). The key profiles are
+those of Faraldo et al. (2016), derived from annotated electronic music.
+
 ## Vidvox and Gnomalab ISF shaders
 
 The 196 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's

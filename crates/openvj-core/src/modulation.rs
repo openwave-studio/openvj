@@ -22,6 +22,80 @@ pub struct ModInputs {
     /// Beat the clip being drawn was launched on, for tempo shapes that restart on launch.
     /// Zero outside a clip.
     pub launch_beat: f64,
+    /// Narrow bands, kick, onset, spectral shape, notes and key.
+    pub detail: AudioDetail,
+}
+
+/// Number of narrow audio bands (sub bass, bass, low mid, mid, upper mid, presence,
+/// brilliance).
+pub const FINE_BAND_COUNT: usize = 7;
+
+/// The finer view of the audio, for mapping sources and shaders. Bands, kick, onset and flux
+/// are already scaled by the composition's Reactivity; the rest describes the sound's
+/// colour and pitch and is not.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AudioDetail {
+    /// Narrow band levels, 0..1: 20–60 Hz, 60–250, 250–500, 500–2k, 2–4k, 4–6k, 6–20k.
+    pub bands: [f32; FINE_BAND_COUNT],
+    /// 0..1 spike on kick drums (not on bass notes).
+    pub kick: f32,
+    /// 0..1 spike when any new sound starts, whatever its level.
+    pub onset: f32,
+    /// How fast the sound is changing, 0..1.
+    pub flux: f32,
+    /// Spectral centroid on a log scale from 40 Hz to 18 kHz, 0..1.
+    pub brightness: f32,
+    /// 0 for a pure tone, towards 1 for noise.
+    pub noisiness: f32,
+    /// Frequency below which 85% of the power lies, on the brightness scale.
+    pub rolloff: f32,
+    /// Spread around the centroid, 0..1.
+    pub bandwidth: f32,
+    /// Strength of each pitch class from C, 0..1.
+    pub chroma: [f32; 12],
+    /// The strongest pitch class lately, 0 = C.
+    pub note: u8,
+    /// The detected key, once there is one.
+    pub key: Option<MusicalKey>,
+    /// 0..1: how well the music fits that key.
+    pub key_confidence: f32,
+}
+
+/// A musical key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MusicalKey {
+    /// Pitch class of the tonic, 0 = C.
+    pub tonic: u8,
+    pub minor: bool,
+}
+
+/// Camelot numbers of the major keys by tonic pitch class (C is 8B).
+const CAMELOT_MAJOR: [u8; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
+const PITCH_NAMES: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+
+/// A pitch class (0 = C) as a place on the circle of fifths, 0..1: the Camelot number of its
+/// major key, so notes a fifth apart are a twelfth apart. The scale of
+/// [`crate::opendj::key_value`].
+pub fn fifths_value(pitch_class: u8) -> f32 {
+    (CAMELOT_MAJOR[pitch_class as usize % 12] - 1) as f32 / 12.0
+}
+
+impl MusicalKey {
+    /// Camelot number, 1–12. A minor key shares its relative major's number.
+    pub fn camelot(self) -> u8 {
+        CAMELOT_MAJOR[(self.tonic as usize + if self.minor { 3 } else { 0 }) % 12]
+    }
+
+    /// Place on the Camelot wheel as 0..1 (1A and 1B at 0, 12A and 12B at 11/12).
+    pub fn value(self) -> f32 {
+        (self.camelot() - 1) as f32 / 12.0
+    }
+
+    /// "A minor · 8A".
+    pub fn label(self) -> String {
+        let (mode, letter) = if self.minor { ("minor", 'A') } else { ("major", 'B') };
+        format!("{} {mode} · {}{letter}", PITCH_NAMES[self.tonic as usize % 12], self.camelot())
+    }
 }
 
 /// What a band (or the whole signal) is doing, like Synesthesia's `syn_*Level`, `syn_*Hits`,
@@ -53,6 +127,13 @@ pub enum ModSource {
     HighMidHits,
     TrebleHits,
     Hits,
+    Kick,
+    Onset,
+    SubBass,
+    Air,
+    Brightness,
+    Note,
+    Key,
     Sine,
     Saw,
     RampDown,
@@ -65,8 +146,9 @@ pub enum ModSource {
 }
 
 impl ModSource {
-    /// In menu order: audio sources first, then tempo shapes (see [`ModSource::FIRST_TEMPO`]).
-    pub const ALL: [ModSource; 20] = [
+    /// In menu order: audio levels, audio hits, audio detail (from [`ModSource::FIRST_DETAIL`]),
+    /// then tempo shapes (from [`ModSource::FIRST_TEMPO`]).
+    pub const ALL: [ModSource; 27] = [
         ModSource::Off,
         ModSource::Bass,
         ModSource::LowMid,
@@ -78,6 +160,13 @@ impl ModSource {
         ModSource::HighMidHits,
         ModSource::TrebleHits,
         ModSource::Hits,
+        ModSource::Kick,
+        ModSource::Onset,
+        ModSource::SubBass,
+        ModSource::Air,
+        ModSource::Brightness,
+        ModSource::Note,
+        ModSource::Key,
         ModSource::Sine,
         ModSource::Saw,
         ModSource::RampDown,
@@ -102,6 +191,13 @@ impl ModSource {
             ModSource::HighMidHits => "High mid hits",
             ModSource::TrebleHits => "Treble hits",
             ModSource::Hits => "Hits",
+            ModSource::Kick => "Kick",
+            ModSource::Onset => "Onset",
+            ModSource::SubBass => "Sub bass",
+            ModSource::Air => "Air",
+            ModSource::Brightness => "Brightness",
+            ModSource::Note => "Note",
+            ModSource::Key => "Key",
             ModSource::Sine => "Sine",
             ModSource::Saw => "Saw",
             ModSource::Square => "Square",
@@ -114,9 +210,12 @@ impl ModSource {
         }
     }
 
+    /// Index in [`ModSource::ALL`] of the first audio detail source (Kick, Onset, …).
+    pub const FIRST_DETAIL: usize = 11;
+
     /// Index in [`ModSource::ALL`] of the first tempo shape; everything before it except Off
     /// follows the audio.
-    pub const FIRST_TEMPO: usize = 11;
+    pub const FIRST_TEMPO: usize = 18;
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap()
@@ -190,6 +289,14 @@ impl Modulation {
             ModSource::HighMidHits => return hits(2),
             ModSource::TrebleHits => return hits(3),
             ModSource::Hits => return inputs.overall.hits.clamp(0.0, 1.0),
+            ModSource::Kick => return inputs.detail.kick.clamp(0.0, 1.0),
+            ModSource::Onset => return inputs.detail.onset.clamp(0.0, 1.0),
+            ModSource::SubBass => return inputs.detail.bands[0].clamp(0.0, 1.0),
+            ModSource::Air => return inputs.detail.bands[FINE_BAND_COUNT - 1].clamp(0.0, 1.0),
+            ModSource::Brightness => return inputs.detail.brightness.clamp(0.0, 1.0),
+            ModSource::Note => return fifths_value(inputs.detail.note),
+            // No key yet reads as the note, so a hue has somewhere to start.
+            ModSource::Key => return inputs.detail.key.map_or(fifths_value(inputs.detail.note), MusicalKey::value),
             _ => {}
         }
         let beat = if self.restart { inputs.beat - inputs.launch_beat } else { inputs.beat };
@@ -358,6 +465,59 @@ mod tests {
         assert!(ModSource::ALL[..ModSource::FIRST_TEMPO].iter().all(|s| !s.is_beat()));
         let json = serde_json::to_string(&m(ModSource::BassHits)).unwrap();
         assert!(json.contains("\"bass_hits\""), "{json}");
+    }
+
+    #[test]
+    fn detail_sources() {
+        let mut i = inputs(0.0, [0.0; 4]);
+        i.detail = AudioDetail {
+            bands: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+            kick: 0.9,
+            onset: 0.8,
+            brightness: 0.35,
+            note: 9,
+            ..Default::default()
+        };
+        let at = |source, i: &ModInputs| Modulation { source, ..Default::default() }.signal(i);
+        assert_eq!(at(ModSource::Kick, &i), 0.9);
+        assert_eq!(at(ModSource::Onset, &i), 0.8);
+        assert_eq!(at(ModSource::SubBass, &i), 0.1);
+        assert_eq!(at(ModSource::Air, &i), 0.7);
+        assert_eq!(at(ModSource::Brightness, &i), 0.35);
+        // A is 11B: ten twelfths round the wheel. With no key yet, Key follows the note.
+        assert!((at(ModSource::Note, &i) - 10.0 / 12.0).abs() < 1e-6);
+        assert_eq!(at(ModSource::Key, &i), at(ModSource::Note, &i));
+        // A minor is 8A, as openDJ reports it; its relative major reads the same.
+        i.detail.key = Some(MusicalKey { tonic: 9, minor: true });
+        assert!((at(ModSource::Key, &i) - 7.0 / 12.0).abs() < 1e-6);
+        assert_eq!(Some(at(ModSource::Key, &i)), crate::opendj::key_value("Am"));
+        i.detail.key = Some(MusicalKey { tonic: 0, minor: false });
+        assert_eq!(Some(at(ModSource::Key, &i)), crate::opendj::key_value("8B"));
+        // Every key agrees with the openDJ scale, and a fifth up is one step round.
+        for tonic in 0..12u8 {
+            for minor in [false, true] {
+                let key = MusicalKey { tonic, minor };
+                let name = format!(
+                    "{}{}",
+                    ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][tonic as usize],
+                    if minor { "m" } else { "" }
+                );
+                assert_eq!(crate::opendj::camelot(&name), Some((key.camelot(), minor)), "{name}");
+                let fifth = MusicalKey { tonic: (tonic + 7) % 12, minor };
+                assert_eq!(fifth.camelot(), key.camelot() % 12 + 1);
+            }
+        }
+        assert_eq!(MusicalKey { tonic: 9, minor: true }.label(), "A minor · 8A");
+        assert_eq!(MusicalKey { tonic: 3, minor: false }.label(), "E♭ major · 5B");
+
+        assert_eq!(ModSource::ALL[ModSource::FIRST_DETAIL], ModSource::Kick);
+        assert_eq!(ModSource::ALL[ModSource::FIRST_TEMPO], ModSource::Sine);
+        for (i, s) in ModSource::ALL.iter().enumerate() {
+            assert_eq!(s.index(), i);
+            assert_eq!(s.is_beat(), i >= ModSource::FIRST_TEMPO);
+        }
+        let json = serde_json::to_string(&Modulation { source: ModSource::SubBass, ..Default::default() }).unwrap();
+        assert!(json.contains("\"sub_bass\""), "{json}");
     }
 
     #[test]
