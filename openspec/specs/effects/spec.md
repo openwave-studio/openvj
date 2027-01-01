@@ -418,7 +418,7 @@ A fosfora file's passes, speed settings and finish (bloom, colour fringe, vignet
 - **THEN** its ink keeps flowing from frame to frame, as its pressure and velocity passes describe
 
 ### Requirement: Fosfora audio values
-A fosfora file's shaders SHALL read openVJ's audio analysis and tempo clock through fosfora's own names: the seven narrow bands, level, kick, onset, flux, spectral shape, pitch classes and key, the beat and bar clocks, and the waveform, spectrum and spectrum-history pictures. Bands, kick, onset and flux SHALL follow the composition's Reactivity. Values openVJ does not measure SHALL read zero (stereo position: centred), and all SHALL read silence while there is no audio input.
+A fosfora file's shaders SHALL read openVJ's audio analysis and tempo clock through fosfora's own names: the seven narrow bands, level, kick, onset, flux, spectral shape, zero-crossing rate, build-up, drop, pitch classes, key, the beat and bar clocks, and the three audio pictures. Bands, kick, onset and flux SHALL follow Reactivity. Values openVJ does not measure SHALL read zero (stereo position: centred), and all SHALL read silence with no audio input.
 
 #### Scenario: Bands drive Aurora
 - **WHEN** the VJ plays Fosfora's Aurora with AUDIO on and a bass-heavy track
@@ -427,6 +427,10 @@ A fosfora file's shaders SHALL read openVJ's audio analysis and tempo clock thro
 #### Scenario: No audio
 - **WHEN** a fosfora generator plays with AUDIO off
 - **THEN** it still animates from its own clock and the tempo
+
+#### Scenario: Drop slams Reticle
+- **WHEN** the VJ plays Fosfora's Reticle and a drop lands after a riser
+- **THEN** its brackets lock faster as the riser builds and flash on the frame of the drop
 
 ### Requirement: Bundled Fosfora pack
 openVJ SHALL ship fosfora's pieces that need no GPU particles as the pack folder `fosfora`, unchanged, with fosfora's licence and author credited in THIRD_PARTY_NOTICES.md and Settings → About. A hand-picked few SHALL start in My library; the rest SHALL be in Discover.

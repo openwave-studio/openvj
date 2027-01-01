@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Fosfora audio values
-A fosfora file's shaders SHALL read openVJ's audio analysis and tempo clock through fosfora's own names: the seven narrow bands, level, kick, onset, flux, spectral shape, zero-crossing rate, build-up, drop, pitch classes and key, the beat and bar clocks, and the waveform, spectrum and spectrum-history pictures. Bands, kick, onset and flux SHALL follow the composition's Reactivity. Values openVJ does not measure SHALL read zero (stereo position: centred), and all SHALL read silence while there is no audio input.
+A fosfora file's shaders SHALL read openVJ's audio analysis and tempo clock through fosfora's own names: the seven narrow bands, level, kick, onset, flux, spectral shape, zero-crossing rate, build-up, drop, pitch classes, key, the beat and bar clocks, and the three audio pictures. Bands, kick, onset and flux SHALL follow Reactivity. Values openVJ does not measure SHALL read zero (stereo position: centred), and all SHALL read silence with no audio input.
 
 #### Scenario: Bands drive Aurora
 - **WHEN** the VJ plays Fosfora's Aurora with AUDIO on and a bass-heavy track

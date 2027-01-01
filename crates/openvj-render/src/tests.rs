@@ -2186,7 +2186,8 @@ fn fosfora_pieces_read_buildup_drop_and_zero_crossings() {
         e.read_target(e.output())
     };
     let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 2).count();
-    let cases: [(&str, &str, &dyn Fn(&mut ModInputs)); 4] = [
+    type Tweak<'a> = &'a dyn Fn(&mut ModInputs);
+    let cases: [(&str, &str, Tweak); 4] = [
         ("pfx-tessera", "drop", &|i| i.detail.drop = 1.0),
         ("pfx-fenestra", "drop", &|i| i.detail.drop = 1.0),
         ("pfx-reticle", "build-up", &|i| i.detail.buildup = 1.0),
