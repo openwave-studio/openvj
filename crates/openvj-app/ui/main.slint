@@ -1704,6 +1704,9 @@ export component MainWindow inherits Window {
     callback redo();
     in property <string> app-version;
     in property <string> fps;
+    /// Frame times are being recorded for a performance report (click the fps readout).
+    in property <bool> perf-recording;
+    callback perf-clicked();
 
     // Audio and tempo sync.
     in property <bool> audio-on;
@@ -2535,10 +2538,16 @@ export component MainWindow inherits Window {
                     }
                     Text {
                         horizontal-stretch: 0;
-                        text: root.fps;
-                        color: Theme.text-faint;
+                        text: (root.perf-recording ? "● rec  " : "") + root.fps;
+                        color: root.perf-recording ? Theme.accent : Theme.text-faint;
                         font-size: 10px;
                         vertical-alignment: center;
+                        // Click to record frame times; click again to save the report.
+                        TouchArea {
+                            clicked => {
+                                root.perf-clicked();
+                            }
+                        }
                     }
                 }
             }
