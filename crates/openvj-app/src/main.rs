@@ -50,7 +50,7 @@ fn init_gpu() -> Result<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queu
         label: Some("openVJ"),
         // DXV and HAP frames are uploaded block-compressed when the GPU can sample BC.
         required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        required_limits: openvj_render::device_limits(&adapter.limits()),
         ..Default::default()
     }))
     .context("could not open the GPU device")?;
@@ -606,6 +606,7 @@ fn main() -> Result<()> {
     on!(on_osc_out_edited, |a, t: slint::SharedString| a.osc_out_edited(&t));
     on!(on_clock_toggle, |a| a.clock_toggle());
     on!(on_syphon_toggle, |a| a.syphon_toggle());
+    on!(on_particle_quality_picked, |a, i: i32| a.particle_quality_picked(i.max(0) as usize));
     on!(on_midi_toggle, |a| a.midi_toggle());
     on!(on_midi_clear, |a| a.midi_clear());
     on!(on_midi_twister, |a| a.midi_twister());

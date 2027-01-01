@@ -11,7 +11,7 @@ fn engine(w: u32, h: u32) -> Option<Engine> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
-        required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+        required_limits: crate::device_limits(&adapter.limits()),
         ..Default::default()
     }))
     .ok()?;
@@ -2040,7 +2040,8 @@ fn lively(now: f64) -> ModInputs {
 }
 
 /// Every piece of the bundled Fosfora pack compiles on the GPU and draws. Set
-/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each.
+/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each, and `OPENVJ_FOSFORA_ONLY`
+/// to a comma-separated list of names to draw only those.
 #[test]
 fn fosfora_pack_renders() {
     use openvj_core::{effect_folders::Scanner, set_library};
@@ -2054,10 +2055,19 @@ fn fosfora_pack_renders() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
     let r = Scanner::new(vec![dir], check_effect).scan().unwrap();
     assert!(r.errors.is_empty(), "{:#?}", r.errors);
-    assert_eq!((r.generators.len(), r.effects.len()), (22, 3), "the pieces that need no particles");
+    assert_eq!((r.generators.len(), r.effects.len()), (54, 3), "22 shader and 32 particle generators, 3 effects");
+    // Few particles: the test draws on a CPU. `OPENVJ_FOSFORA_PARTICLES` raises it for pictures.
+    e.assets.particle_cap =
+        std::env::var("OPENVJ_FOSFORA_PARTICLES").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
     let lib = r.into_library();
-    let pieces: Vec<_> =
-        lib.generators().iter().chain(lib.all()).filter(|t| t.def.fosfora.is_some()).cloned().collect();
+    let only = std::env::var("OPENVJ_FOSFORA_ONLY").ok();
+    let pieces: Vec<_> = lib
+        .generators()
+        .iter()
+        .chain(lib.all())
+        .filter(|t| t.def.fosfora.is_some() && only.as_ref().is_none_or(|o| o.split(',').any(|o| t.id().contains(o))))
+        .cloned()
+        .collect();
     set_library(lib);
     // Something with edges and colour for the three that read the picture under them.
     let mut under = Composition::new(w, h, 1, 1);
@@ -2074,6 +2084,9 @@ fn fosfora_pack_renders() {
     e.set_media_frame(img, 8, 8, &picture(0));
     under.trigger(0, 0, 0.0);
     let mut failed = Vec::new();
+    // A simulation takes a while to fill in: `OPENVJ_FOSFORA_FRAMES` draws more of it (30 a second).
+    let frames = std::env::var("OPENVJ_FOSFORA_FRAMES").ok().and_then(|n| n.parse().ok());
+    let frames: u32 = frames.unwrap_or(if shots.is_some() { 90 } else { 12 });
     for t in &pieces {
         let id = t.id();
         let comp = if t.is_generator() {
@@ -2087,7 +2100,7 @@ fn fosfora_pack_renders() {
             c
         };
         let scope = e.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        for frame in 0..if shots.is_some() { 90 } else { 12 } {
+        for frame in 0..frames {
             let now = 0.5 + frame as f64 / 30.0;
             // Sound to draw: a 110 Hz tone and a spectrum that leans on the bass.
             let tone: Vec<f32> = (0..1600)
