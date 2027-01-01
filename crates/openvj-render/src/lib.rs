@@ -23,7 +23,7 @@ mod xray;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytemuck::{Pod, Zeroable};
@@ -230,7 +230,7 @@ enum Draw {
     Clear,
     Builtin(Pipeline),
     Isf {
-        fx: Rc<CompiledEffect>,
+        fx: Arc<CompiledEffect>,
         /// (binding, packed bytes) per uniform block.
         blocks: Vec<(u32, Vec<u8>)>,
         /// (binding, view) per texture.
@@ -361,7 +361,7 @@ pub struct Engine {
     thumbs: HashMap<ClipId, Target>,
     media: HashMap<ClipId, MediaTexture>,
     /// By effect id: the [`EffectType::version`] compiled and the result.
-    compiled: HashMap<String, (u64, Result<Rc<CompiledEffect>, String>)>,
+    compiled: HashMap<String, (u64, Result<Arc<CompiledEffect>, String>)>,
     fx_state: HashMap<u64, FxState>,
     /// Effect instances that ran this frame.
     fx_seen: HashSet<u64>,
@@ -717,3 +717,9 @@ impl Engine {
 
 #[cfg(test)]
 mod tests;
+
+/// The engine can move to a thread of its own: nothing in it is tied to the thread that made it.
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<Engine>();
+};

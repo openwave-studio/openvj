@@ -9,9 +9,9 @@ impl Engine {
     }
 
     /// The pipeline for an effect type, compiled on first use and again when its file changed.
-    pub(crate) fn compiled(&mut self, ty: &EffectType) -> Option<Rc<CompiledEffect>> {
+    pub(crate) fn compiled(&mut self, ty: &EffectType) -> Option<Arc<CompiledEffect>> {
         if self.compiled.get(ty.id()).is_none_or(|(v, _)| *v != ty.version) {
-            let result = isf::compile(&self.device, &self.shader, HDR, &ty.def).map(Rc::new);
+            let result = isf::compile(&self.device, &self.shader, HDR, &ty.def).map(Arc::new);
             if let Err(e) = &result {
                 eprintln!("effect {} failed to compile:\n{e}", ty.id());
             }

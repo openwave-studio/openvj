@@ -35,6 +35,16 @@ pub(crate) struct MilkClip {
     frame: u32,
 }
 
+// SAFETY: the only part of `lactea::Engine` that isn't `Send` is its boxed
+// `dyn TextureProvider` (the trait has no `Send` bound). The one provider openVJ installs,
+// in `MilkClip::new`, is `FolderTextures`, which holds no thread-bound state and is checked to
+// be `Send` below. A `MilkClip` is only ever used from the thread that owns the render engine.
+unsafe impl Send for MilkClip {}
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<FolderTextures>();
+};
+
 impl MilkClip {
     pub fn new(
         device: &wgpu::Device,
