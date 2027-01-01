@@ -8,6 +8,7 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 ### Effects
 
+- Two more bundled shader packs: **Vidvox** (196 ISF effects and generators from the collection VDMX ships, such as ASCII Art, Bad TV, VHS Glitch, halftones, Slit Scan and CRT masks) and **Gnomalab** (18 glitch effects: pixel sorting, datamosh, pixel melt, XOR corruption). They show up in Discover as not reviewed.
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.
 - **Effect presets** and **chain presets**, saved as `.ovjfx` files in `~/Documents/openVJ/Presets/Effects`.
 - **X-Ray**: follows a face in a camera, Syphon, video or image clip and draws a glowing skull, brain, muscles, eyes and head outline over it, flashing and swelling with the beat. Face tracking is built in and runs on your computer only. After X-Ray Mirror by Hashem Al-Ghaili.
