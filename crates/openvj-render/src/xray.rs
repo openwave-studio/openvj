@@ -431,7 +431,8 @@ impl Visual for XrayVisual {
     /// Draws the anatomy over `io.src` into a leased picture. `None` (the effect is
     /// skipped) without a head, or when the data files are missing.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { src, fx, inputs, .. } = *io;
+        let VisualIo { src, inputs, .. } = *io;
+        let fx = io.fx()?;
         let (head, cover) = io.head?;
         if src.format != HDR {
             return None;

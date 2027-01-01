@@ -16,7 +16,7 @@ Each group is its own PR. Tell the render-touching threads before opening PR 1 a
 - [x] 3.3 Port ISF effects, ISF generators and X-ray; the effect chain no longer names a kind
 
 ## 3b. Sources as Visuals
-- [ ] 3.4 Port built-in generators, media, the Layer Router, MilkDrop and Shapes; `clip_passes` no longer names a kind
+- [x] 3.4 Port built-in generators, media, the Layer Router, MilkDrop and Shapes; `clip_passes` no longer names a kind
 
 ## 4. Resolution per clip
 - [ ] 4.1 `Clip::resolution` (Full, Half, Quarter), saved only when not Full; the Clip tab choice for generator clips

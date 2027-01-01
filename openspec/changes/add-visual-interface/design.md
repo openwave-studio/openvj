@@ -14,7 +14,7 @@ pub trait Visual: Send {
 pub struct VisualIo<'a> {
     pub src: &'a Target,          // an effect's input; a transparent texel for a generator
     pub dst: Option<&'a Target>,  // where the result must go, when the caller needs that
-    pub fx: &'a Effect,           // kind, parameter values and links, as the composition holds them
+    pub what: What<'a>,           // an Effect (effect or ISF generator) or a Clip (any other source)
     pub time: f64,                // clip time for a source, composition time for an effect
     pub inputs: &'a ModInputs,
     pub head: Option<(HeadFit, [f32; 2])>, // the first signal: the tracked head in `src`

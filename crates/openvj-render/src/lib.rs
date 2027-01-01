@@ -33,7 +33,6 @@ use openvj_core::isf::eval_size;
 use openvj_core::{Clip, ClipId, ClipSource, Composition, Effect, EffectType, ModInputs, OutputSetup, RouterInput};
 
 use crate::isf::CompiledEffect;
-use crate::milkdrop::MilkClip;
 use crate::mix::cover_scale;
 pub use crate::thumbnails::{LIBRARY_THUMB_SIZE, Thumbnail, ThumbnailSource, effect_test_source, thumbnail_clip};
 
@@ -374,9 +373,9 @@ pub struct Engine {
     media: HashMap<ClipId, MediaTexture>,
     /// Effects and ISF generators in use, by instance key: an effect's uid, mixed with
     /// the slot it draws for when it is a clip's generator.
-    instances: HashMap<u64, Box<dyn visual::Visual>>,
+    instances: HashMap<visual::Key, Box<dyn visual::Visual>>,
     /// Effect instances that ran this frame.
-    fx_seen: HashSet<u64>,
+    fx_seen: HashSet<visual::Key>,
     /// The audio spectrum and waveform for ISF files, one texel per bin (see [`Engine::set_spectrum`]).
     spectrum: wgpu::Texture,
     spectrum_view: wgpu::TextureView,
@@ -407,8 +406,6 @@ pub struct Engine {
     /// The head in the picture the effects being recorded work on, and how that picture
     /// covers its target.
     head_now: Option<(openvj_core::xray::HeadFit, [f32; 2])>,
-    /// MilkDrop engines, one per MilkDrop clip.
-    milk: HashMap<ClipId, MilkClip>,
     /// This frame's audio for MilkDrop: mono samples, their rate and the Reactivity gain.
     pcm: Vec<f32>,
     pcm_rate: u32,
@@ -595,7 +592,6 @@ impl Engine {
             previewed: false,
             heads: HashMap::new(),
             head_now: None,
-            milk: HashMap::new(),
             pcm: Vec::new(),
             pcm_rate: 48_000,
             thumbnails: Default::default(),
@@ -696,7 +692,8 @@ impl Engine {
 
     /// Why a MilkDrop clip's preset doesn't play (it failed to load), once it has been tried.
     pub fn milk_error(&self, id: ClipId) -> Option<&str> {
-        self.milk.get(&id)?.error.as_deref()
+        let kind = std::mem::discriminant(&ClipSource::Milkdrop { preset: String::new() });
+        self.instances.get(&visual::Key::Clip(id, kind))?.error()
     }
 
     /// The audio MilkDrop presets hear in the next frame: the mono samples (−1..1) captured

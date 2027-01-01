@@ -117,7 +117,7 @@ pub(crate) struct ShapesVisual;
 impl Visual for ShapesVisual {
     /// `None` when there is nothing to draw: the Image shape with no file chosen yet.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { fx: generator, inputs, .. } = *io;
+        let (generator, inputs) = (io.fx()?, io.inputs);
         let target = io.dst?;
         let frame = ShapesFrame::new(&generator.values(inputs), inputs);
         let size = (target.width, target.height);

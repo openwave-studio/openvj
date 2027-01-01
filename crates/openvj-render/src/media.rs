@@ -1,6 +1,7 @@
 //! Media frames: uploading decoded video, images and live input pictures.
 
 use super::*;
+use crate::visual::{FrameCx, Visual, VisualIo};
 
 impl Engine {
     pub(crate) fn media_texture(
@@ -118,5 +119,59 @@ impl Engine {
     pub fn retain_clips(&mut self, alive: &HashSet<ClipId>) {
         self.thumbs.retain(|id, _| alive.contains(id));
         self.media.retain(|id, _| alive.contains(id));
+    }
+}
+
+/// A clip that is one fullscreen draw: a built-in generator, or the latest frame of a file
+/// or live input. It keeps nothing between frames.
+pub(crate) struct ClipVisual;
+
+impl Visual for ClipVisual {
+    /// `None` while a file or input has no frame yet.
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let VisualIo { time, inputs, .. } = *io;
+        let (clip, target) = (io.clip()?, io.dst?);
+        let mut u = Uniforms {
+            res: [target.width as f32, target.height as f32],
+            // Keep f32 precision for long sets.
+            time: (time % 3600.0) as f32,
+            beat: (inputs.beat % 1024.0) as f32,
+            params: clip.param_values(inputs),
+            uv_scale: [1.0, 1.0],
+            ..Default::default()
+        };
+        match &clip.source {
+            ClipSource::Generator { kind } => {
+                u.kind = kind.shader_id();
+                cx.passes.push(Pass::builtin(Some(Pipeline::Generator), target, TRANSPARENT, u, None, None));
+            }
+            // Files and live inputs both arrive as uploaded frames.
+            _ => {
+                let m = cx.media.get(&clip.id)?;
+                u.uv_scale = cover_scale(m.width, m.height, target.width, target.height);
+                u.mode = m.mode;
+                u.crop = m.crop;
+                cx.passes.push(Pass::builtin(
+                    Some(Pipeline::Media),
+                    target,
+                    TRANSPARENT,
+                    u,
+                    Some(m.view.clone()),
+                    m.chroma.clone(),
+                ));
+            }
+        }
+        Some(target.clone())
+    }
+}
+
+/// A Layer Router clip: the picture of a layer, a group or the composition, as it was last
+/// written (see [`Engine::keep_routes`]).
+pub(crate) struct RouterVisual;
+
+impl Visual for RouterVisual {
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let ClipSource::Router { input } = &io.clip()?.source else { return None };
+        cx.routes.get(input).cloned()
     }
 }

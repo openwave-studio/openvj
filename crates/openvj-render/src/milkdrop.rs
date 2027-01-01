@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use openvj_core::milkdrop::MilkPreset;
 
-use crate::{CustomStep, HDR, THUMB_SIZE, Target};
+use openvj_core::{ClipId, ClipSource};
+
+use crate::visual::{FrameCx, Visual, VisualIo};
+use crate::{CustomStep, Draw, HDR, Pass, THUMB_SIZE, TRANSPARENT, Target, Uniforms};
 
 /// Seconds a clip keeps its full-size engine after it was last on a layer or in the preview.
 pub(crate) const FULL_HOLD_SECS: f64 = 2.0;
@@ -131,6 +134,77 @@ impl MilkClip {
         let view = self.target.view.clone();
         let engine = self.engine.clone();
         Box::new(move |encoder| engine.lock().unwrap().0.render(encoder, &view, clock))
+    }
+}
+
+/// A MilkDrop clip: its engine, drawn once per frame whoever asks (the layer, the preview
+/// and the thumbnail share it).
+pub(crate) struct MilkVisual {
+    clip: ClipId,
+    engine: Option<MilkClip>,
+}
+
+impl MilkVisual {
+    pub fn new(clip: ClipId) -> Self {
+        Self { clip, engine: None }
+    }
+}
+
+impl Visual for MilkVisual {
+    /// Returns the engine's own picture. `None` while the preset is missing or loading, or
+    /// when the engine can't start.
+    fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
+        let VisualIo { time, inputs, .. } = *io;
+        let clip = io.clip()?;
+        let ClipSource::Milkdrop { preset } = &clip.source else { return None };
+        let found = resolve(preset)?;
+        let (size, now, frame_no, rate) = (cx.size, cx.now, cx.frame_no, cx.pcm_rate);
+        // A clip that just left the screen keeps its full-size engine for a moment, so its
+        // thumbnail doesn't restart the preset.
+        let full = io.full || self.engine.as_ref().is_some_and(|m| m.full && now - m.last_full < FULL_HOLD_SECS);
+        if self.engine.as_ref().is_none_or(|m| !m.fits(size, full, rate)) {
+            match MilkClip::new(&cx.gpu.device, &cx.gpu.queue, size, full, rate) {
+                Ok(m) => self.engine = Some(m),
+                Err(e) => {
+                    eprintln!("MilkDrop engine failed to start: {e}");
+                    return None;
+                }
+            }
+        }
+        let m = self.engine.as_mut()?;
+        if full {
+            m.last_full = now;
+        }
+        m.load(&found);
+        if !m.is_ready() {
+            return None;
+        }
+        if m.rendered != frame_no {
+            m.rendered = frame_no;
+            let sensitivity = clip.param_values(inputs)[openvj_core::MILK_SENSITIVITY] * 2.0;
+            m.push_audio(cx.pcm, sensitivity * cx.pcm_gain);
+            cx.passes.push(Pass {
+                draw: Draw::Custom(m.step(time)),
+                target: m.target.view.clone(),
+                format: m.target.format,
+                clear: TRANSPARENT,
+                uniforms: Uniforms::default(),
+                a: None,
+                b: None,
+                vertices: 3,
+                instances: 1,
+            });
+        }
+        Some(m.target.clone())
+    }
+
+    /// The engine outlives frames it isn't drawn in, so a thumbnail doesn't restart the preset.
+    fn owner(&self) -> Option<ClipId> {
+        Some(self.clip)
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.engine.as_ref()?.error.as_deref()
     }
 }
 
