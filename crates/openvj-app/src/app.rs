@@ -219,6 +219,8 @@ pub struct App {
     /// Smoothed time between frames, in seconds; thumbnails pause while it is over budget.
     frame_time: f32,
     syphon_out: SyphonOutput,
+    /// Face tracking for X-Ray effects.
+    xray: crate::xray::XrayTracking,
     clock: Instant,
     tap: TapTempo,
     beat_clock: BeatClock,
@@ -422,6 +424,7 @@ impl App {
             comp: Composition::default(),
             engine,
             syphon_out,
+            xray: Default::default(),
             clock: Instant::now(),
             tap: TapTempo::default(),
             beat_clock: BeatClock::new(comp.bpm),
@@ -974,6 +977,7 @@ impl App {
                     let (w, h) = (dec.width, dec.height);
                     if let Some(frame) = dec.frame_at(time) {
                         self.engine.set_media_frame(id, w, h, frame);
+                        self.xray.picture(id, w, h, frame);
                     }
                 }
                 Player::Dxv(dec) => {
@@ -1089,6 +1093,7 @@ impl App {
             if let Some(frame) = input.stream.take_frame() {
                 for id in ids {
                     self.engine.set_media_frame(*id, frame.width, frame.height, &frame.rgba);
+                    self.xray.picture(*id, frame.width, frame.height, &frame.rgba);
                 }
                 if guide.as_ref() == Some(source) {
                     guide_frame = Some(frame);
@@ -1158,6 +1163,10 @@ impl App {
         self.last_beat = Some(beat);
         for o in self.comp.layers.iter_mut().filter_map(|l| l.overlay.as_mut()) {
             o.advance(dt as f64, dbeats);
+        }
+        let selected = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
+        if let Some(problem) = self.xray.update(&self.comp, selected, &mut self.engine) {
+            self.set_status(problem);
         }
         self.update_videos(now, beat);
         self.update_live(now);
