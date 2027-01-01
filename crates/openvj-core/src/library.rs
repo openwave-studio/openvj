@@ -73,10 +73,16 @@ const STARTER_PICKS: &[&str] = &[
     "isf:Gn Vasulkas FX",
     "isf:pfx-aurora",
     "isf:pfx-chromatica",
+    "isf:pfx-cymatics",
     "isf:pfx-fluvid",
+    "isf:pfx-flux",
+    "isf:pfx-lattice_clouds",
     "isf:pfx-lumen",
+    "isf:pfx-murmur",
     "isf:pfx-storm",
     "isf:pfx-sumi",
+    "isf:pfx-symbiosis",
+    "isf:pfx-tesla",
     "isf:pfx-tunnel",
 ];
 

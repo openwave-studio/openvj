@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 openvj-core.workspace = true
+openvj-particles.workspace = true
 wgpu = { workspace = true, features = ["naga-ir"] }
 # Same version as wgpu's. `wgsl-in` is only there because naga 30's GLSL front end needs it to build.
 naga = { version = "30", features = ["glsl-in", "wgsl-in"] }
