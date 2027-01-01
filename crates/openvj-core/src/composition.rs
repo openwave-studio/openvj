@@ -1138,8 +1138,7 @@ impl Layer {
             self.fade.and_then(|f| f.from).map_or(0.0, |p| p.started_beat),
         );
         let gains = (self.active.map_or(1.0, |p| p.gain), self.fade.and_then(|f| f.from).map_or(1.0, |p| p.gain));
-        let shader =
-            self.fade.filter(|f| f.shader).and(incoming).and_then(|(clip, _)| clip.transition.shader());
+        let shader = self.fade.filter(|f| f.shader).and(incoming).and_then(|(clip, _)| clip.transition.shader());
         Some(LayerFrame { incoming, outgoing, launch_beats, gains, mix, weights, crossfade, shader })
     }
 }

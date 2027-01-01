@@ -116,7 +116,7 @@ impl Scanner {
         let mut listed: Vec<(PathBuf, Stamp)> = Vec::new();
         for dir in &self.dirs {
             let mut found = Vec::new();
-            find_fs(dir, &mut found, 0);
+            find_fs(dir, &mut found, 0, &self.files);
             found.sort_by(|a, b| a.0.cmp(&b.0));
             listed.extend(found);
         }
@@ -178,7 +178,10 @@ fn clash(path: &Path, t: &EffectType, other: &str) -> EffectError {
 }
 
 /// Collects `.fs` files (and Shadertoy and gl-transitions `.glsl` files) under `dir`, skipping hidden entries.
-fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
+///
+/// A `.glsl` file has to be read to tell what it is. `known` holds the files of the last
+/// scan, so an unchanged one isn't read again every second.
+fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize, known: &HashMap<PathBuf, (Stamp, Loaded)>) {
     if depth > 8 {
         return;
     }
@@ -190,10 +193,18 @@ fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
         }
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
-            find_fs(&path, out, depth + 1);
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs")) || is_shader_glsl(&path) {
-            let has_vs = path.with_extension("vs").is_file();
-            out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), has_vs }));
+            find_fs(&path, out, depth + 1, known);
+            continue;
+        }
+        let is_fs = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs"));
+        let is_glsl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glsl"));
+        if !is_fs && !is_glsl {
+            continue;
+        }
+        let has_vs = path.with_extension("vs").is_file();
+        let stamp = Stamp { modified: meta.modified().ok(), len: meta.len(), has_vs };
+        if is_fs || known.get(&path).is_some_and(|(old, _)| *old == stamp) || is_shader_glsl(&path) {
+            out.push((path, stamp));
         }
     }
 }

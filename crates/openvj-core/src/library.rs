@@ -1241,6 +1241,11 @@ mod tests {
         let picked = |id: &str| library.items().iter().any(|i| i.id == id);
         let missing: Vec<_> = STARTER_PICKS.iter().filter(|id| !picked(id)).collect();
         assert!(missing.is_empty(), "starter picks not bundled: {missing:?}");
+        // Transitions are picked in the Clip tab, not listed with effects and sources.
+        assert!(lib.transitions().len() > 500, "found {}", lib.transitions().len());
+        assert!(library.items().iter().all(|i| lib.transition(i.id.trim_start_matches("isf:")).is_none()));
+        let missing: Vec<_> = TRANSITION_PICKS.iter().filter(|id| lib.transition(id).is_none()).collect();
+        assert!(missing.is_empty(), "transition picks not bundled: {missing:?}");
     }
     #[test]
     fn presets_save_as_new_files_and_list_as_kept_items() {
