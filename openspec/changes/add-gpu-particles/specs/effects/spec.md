@@ -46,6 +46,6 @@ openVJ SHALL load fosfora effect files (`.pfx`, with the `.wgsl` shaders they na
 - **WHEN** the VJ saves a change to a `.wgsl` file a playing fosfora clip uses
 - **THEN** the clip picks the change up without being relaunched
 
-#### Scenario: Needs something openVJ lacks
+#### Scenario: Needs particles
 - **WHEN** a `.pfx` file's particle section asks for a Gaussian-splat scene, a video, a camera or a 3D model
 - **THEN** it is reported with the other effect errors, saying what it needs, and is not offered
