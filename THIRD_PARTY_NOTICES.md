@@ -42,6 +42,17 @@ Fernández Rivero (Gnomalab). Both are under the MIT licence. Each folder holds 
 NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. openVJ loads them at
 runtime as data files and doesn't change them.
 
+## Analogue looks from vhs-productions
+
+The VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, Digital Glitch, Ordered Dither,
+Halftone, Thermal Camera, Colourizer and Lens Finish effects (in
+[crates/openvj-core/effects](crates/openvj-core/effects)) are ported from the shaders of
+[vhs-productions](https://github.com/dmitrykurash/vhs-productions), © 2026 Dmitry Kurash, under the
+MIT licence, reproduced in
+[packaging/licenses/vhs-productions-LICENSE.txt](packaging/licenses/vhs-productions-LICENSE.txt).
+The editor they come from runs at <https://www.vhs.productions>. Their noise functions are Dave
+Hoskins' "Hash without Sine" (MIT, © 2014 David Hoskins).
+
 ## Fonts
 
 - **Inter Tabular**: [Inter](https://github.com/rsms/inter) by Rasmus Andersson, with tabular
