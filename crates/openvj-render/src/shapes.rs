@@ -120,12 +120,7 @@ impl Engine {
     ) {
         let frame = ShapesFrame::new(&generator.values(inputs), inputs);
         let size = (target.width, target.height);
-        let device = &self.device;
-        let scratch = self
-            .hdr_stand_ins
-            .entry(size)
-            .or_insert_with(|| Target::new(device, "isf stand-in", size.0, size.1, HDR))
-            .clone();
+        let scratch = self.pool.lease(&self.device, size.0, size.1, HDR);
         // Colours: a picture's pixels at each copy's place, or picks from a pool.
         let picture = match generator.links.get(LINK_PICTURE) {
             Some(Link::File { path }) => Some(self.imported_view(path)),
@@ -168,5 +163,6 @@ impl Engine {
             Some(scratch.view.clone()),
             None,
         ));
+        self.pool.release(&scratch);
     }
 }

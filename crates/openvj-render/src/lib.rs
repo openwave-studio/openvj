@@ -16,6 +16,7 @@ mod mapping;
 mod media;
 mod milkdrop;
 mod mix;
+mod pool;
 mod recorder;
 mod shapes;
 mod thumbnails;
@@ -291,9 +292,6 @@ struct Targets {
     clip_a: Target,
     clip_b: Target,
     layer_mix: Target,
-    /// Scratch targets for effect chains; three so an effect's dry input, its wet output
-    /// and the dry/wet mix never share one.
-    fx: [Target; 3],
     /// Ping-pong pair a layer group is mixed in before it joins the composition.
     group: [Target; 2],
     comp: [Target; 2],
@@ -308,7 +306,6 @@ impl Targets {
             clip_a: hdr("clip a"),
             clip_b: hdr("clip b"),
             layer_mix: hdr("layer mix"),
-            fx: [hdr("fx 0"), hdr("fx 1"), hdr("fx 2")],
             group: [hdr("group 0"), hdr("group 1")],
             comp: [hdr("comp 0"), hdr("comp 1")],
             output: Target::new(device, "output", w, h, LDR),
@@ -353,8 +350,8 @@ pub struct Engine {
     fx_uniform_buf: wgpu::Buffer,
     dummy: wgpu::TextureView,
     targets: Targets,
-    /// Scratch targets for layers' media overlays, made the first time one is used.
-    overlay_targets: Option<[Target; 3]>,
+    /// Scratch pictures for effect chains, overlays and stand-ins (see [`pool`]).
+    pool: pool::Pool,
     thumbs: HashMap<ClipId, Target>,
     media: HashMap<ClipId, MediaTexture>,
     /// By effect id: the [`EffectType::version`] compiled and the result.
@@ -372,8 +369,6 @@ pub struct Engine {
     /// The same audio in Shadertoy's 512×2 sound-channel layout.
     shadertoy_audio: wgpu::Texture,
     shadertoy_audio_view: wgpu::TextureView,
-    /// HDR targets by size, for drawing ISF generators meant for LDR targets.
-    hdr_stand_ins: HashMap<(u32, u32), Target>,
     /// The composition's colour pools as textures, and the active one, for the Shapes generator.
     pool_strips: Vec<shapes::PoolStrip>,
     active_pool: usize,
@@ -574,7 +569,7 @@ impl Engine {
             targets,
             thumbs: HashMap::new(),
             media: HashMap::new(),
-            overlay_targets: None,
+            pool: pool::Pool::default(),
             compiled: HashMap::new(),
             fx_state: HashMap::new(),
             fx_seen: HashSet::new(),
@@ -584,7 +579,6 @@ impl Engine {
             spectrum_silent: false,
             shadertoy_audio,
             shadertoy_audio_view,
-            hdr_stand_ins: HashMap::new(),
             pool_strips: Vec::new(),
             active_pool: 0,
             routes: HashMap::new(),
@@ -624,7 +618,6 @@ impl Engine {
     pub fn resize(&mut self, width: u32, height: u32) {
         if (width, height) != self.size() {
             self.targets = Targets::new(&self.device, width.max(16), height.max(16));
-            self.overlay_targets = None;
             self.fx_state.clear();
             let wanted: Vec<Shared> = self.shared.keys().copied().collect();
             self.shared.clear();

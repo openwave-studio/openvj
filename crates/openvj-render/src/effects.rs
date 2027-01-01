@@ -21,13 +21,13 @@ impl Engine {
     }
 
     /// Records the passes of one ISF file run on `src` and returns the target holding its
-    /// output: `dst` when given (the last pass draws straight into it), else a scratch target.
+    /// output: `dst` when given (the last pass draws straight into it), else a picture leased
+    /// from the pool, which the caller releases.
     /// `key` names the instance's feedback state. `None` when the file is missing or broken.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn isf_passes(
         &mut self,
         passes: &mut Vec<Pass>,
-        scratch: &[Target; 3],
         fx: &Effect,
         key: u64,
         src: &Target,
@@ -35,7 +35,6 @@ impl Engine {
         time: f64,
         inputs: &ModInputs,
     ) -> Option<Target> {
-        let free = |avoid: &[&Target]| scratch.iter().find(|t| avoid.iter().all(|a| a.id != t.id)).unwrap().clone();
         let ty = fx.ty()?;
         let compiled = self.compiled(&ty)?;
         let imported: Vec<(String, wgpu::TextureView)> = ty
@@ -109,6 +108,8 @@ impl Engine {
 
         let last = ty.def.passes.len() - 1;
         let mut out = src.clone();
+        // Passes without a buffer of their own share one leased picture.
+        let mut leased: Option<Target> = None;
         for (i, pass) in ty.def.passes.iter().enumerate() {
             let size = |expr: &str, full: u32| {
                 eval_size(expr, w as f32, h as f32).map_or(full, |v| v.round().clamp(1.0, 8192.0) as u32)
@@ -131,7 +132,7 @@ impl Engine {
                 }
                 None => match dst {
                     Some(d) if i == last => d.clone(),
-                    _ => free(&[src]),
+                    _ => leased.get_or_insert_with(|| self.pool.lease(&self.device, w, h, HDR)).clone(),
                 },
             };
             values.set("PASSINDEX", &[i as f32]);
@@ -184,6 +185,9 @@ impl Engine {
             if i == last {
                 out = target;
             }
+        }
+        if let Some(t) = leased.filter(|t| t.id != out.id) {
+            self.pool.release(&t);
         }
         Some(out)
     }

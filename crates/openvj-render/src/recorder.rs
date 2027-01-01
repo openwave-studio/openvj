@@ -19,6 +19,7 @@ impl Engine {
 
     pub(crate) fn submit(&mut self, passes: Vec<Pass>) {
         self.last_passes = passes.len();
+        self.pool.end_frame();
         let needed = passes.len() as u64;
         if needed > self.uniform_slots {
             self.uniform_slots = needed.next_power_of_two();

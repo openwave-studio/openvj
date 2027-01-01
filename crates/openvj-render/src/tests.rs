@@ -1691,3 +1691,23 @@ fn feedback_effects_keep_state_between_frames() {
     e.render(&comp, 2.0 / 60.0, &inputs(2.0 / 60.0), None);
     assert!(mean(&e.read_target(e.output()))[0] < 1.0);
 }
+
+#[test]
+fn effect_chains_share_a_few_pooled_pictures() {
+    let Some(mut e) = engine(64, 36) else { return };
+    let mut comp = Composition::new(64, 36, 6, 1);
+    for l in 0..6 {
+        comp.set_clip(l, 0, ClipSource::Generator { kind: GeneratorKind::ALL[0] }).unwrap();
+        let mut half = Effect::new("invert");
+        half.mix.value = 0.5;
+        let clip = comp.layers[l].clips[0].as_mut().unwrap();
+        clip.effects = vec![Effect::new("invert"), half];
+        comp.layers[l].effects.push(Effect::new("invert"));
+        comp.trigger(l, 0, 0.0);
+    }
+    for frame in 0..3 {
+        e.render(&comp, 0.1 + frame as f64 / 60.0, &inputs(0.1), None);
+    }
+    // An effect's input, its output and the dry/wet mix: three at most, however many layers.
+    assert!(e.pool.len() <= 3, "{} pooled pictures", e.pool.len());
+}

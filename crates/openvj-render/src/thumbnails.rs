@@ -203,13 +203,14 @@ impl Engine {
         let inputs = synthetic_inputs(time);
         let live_pcm = std::mem::replace(&mut self.pcm, synthetic_pcm(time, self.pcm_rate));
         let drawn = passes.len();
-        self.clip_passes(passes, &t.fx, &clip, time, &inputs, &target, 3);
+        self.clip_passes(passes, &clip, time, &inputs, &target, 3);
         self.pcm = live_pcm;
         let showed = !matches!(passes.last(), Some(p) if passes.len() == drawn + 1 && matches!(p.draw, Draw::Clear));
         if !clip.effects.is_empty() {
-            let out = self.effect_chain(passes, &t.fx, target.clone(), &clip.effects, time, &inputs);
+            let out = self.effect_chain(passes, target.clone(), &clip.effects, time, &inputs);
             if out.id != target.id {
                 passes.push(Self::blend_pass(&target, &out, &out, MODE_MIX, 0.0));
+                self.pool.release(&out);
             }
         }
         let mut job = job;

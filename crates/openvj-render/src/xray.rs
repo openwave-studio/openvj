@@ -420,12 +420,11 @@ impl Engine {
         });
     }
 
-    /// The pass that draws an X-Ray effect over `src`, into a scratch target. `None` (the
+    /// The pass that draws an X-Ray effect over `src`, into a leased picture. `None` (the
     /// effect is skipped) without a head, or when the data files are missing.
     pub(super) fn xray_pass(
         &mut self,
         passes: &mut Vec<Pass>,
-        scratch: &[Target; 3],
         fx: &Effect,
         src: &Target,
         inputs: &ModInputs,
@@ -446,7 +445,7 @@ impl Engine {
         }
         let xray = self.xray.as_mut()?.as_mut().ok()?;
         let frame = XrayFrame::new(&fx.values(inputs), inputs);
-        let target = scratch.iter().find(|t| t.id != src.id)?.clone();
+        let target = self.pool.lease(&self.device, src.width, src.height, HDR);
 
         let fitted = scale_around(frame.size, [0.0; 3]);
         let swollen = then(fitted, scale_around(frame.swell, HEAD_CENTRE));
