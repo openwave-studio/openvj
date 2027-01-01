@@ -1983,6 +1983,16 @@ impl ParticleSystem {
         self.counter_map_pending.store(false, Ordering::Release);
     }
 
+    /// Size of the compute rasteriser's picture, when this system draws with it.
+    pub fn raster_size(&self) -> Option<(u32, u32)> {
+        self.compute_raster.as_ref().map(ComputeRasterizer::size)
+    }
+
+    /// Size of the order-independent blend's pictures, when this system draws with them.
+    pub fn wboit_size(&self) -> Option<(u32, u32)> {
+        self.wboit_accum_texture.as_ref().map(|t| (t.width(), t.height()))
+    }
+
     /// Render particles into the given target using indirect draw.
     pub fn render(&self, encoder: &mut CommandEncoder, queue: &Queue, target: &TextureView) {
         // Lattice / Volumetric path: ray march the density volume (built in

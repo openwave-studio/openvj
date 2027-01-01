@@ -147,6 +147,11 @@ pub struct ComputeRasterizer {
 }
 
 impl ComputeRasterizer {
+    /// Size of the picture it rasterises into.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &Device,

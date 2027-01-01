@@ -94,6 +94,10 @@ pub fn build(
     if let Some(what) = unsupported(def) {
         return Err(format!("needs {what}, which openVJ doesn't have yet"));
     }
+    let limits = device.limits();
+    if limits.max_bind_groups < 5 || limits.max_storage_buffers_per_shader_stage < 16 {
+        return Err("this GPU can't run particle simulations".to_string());
+    }
     let image_emitter = def.emitter.shape == "image";
     let source = compute_source(match sim {
         Some(sim) => sim,

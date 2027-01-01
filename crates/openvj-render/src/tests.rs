@@ -11,7 +11,7 @@ fn engine(w: u32, h: u32) -> Option<Engine> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
-        required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+        required_limits: crate::device_limits(&adapter.limits()),
         ..Default::default()
     }))
     .ok()?;
@@ -2054,10 +2054,17 @@ fn fosfora_pack_renders() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
     let r = Scanner::new(vec![dir], check_effect).scan().unwrap();
     assert!(r.errors.is_empty(), "{:#?}", r.errors);
-    assert_eq!((r.generators.len(), r.effects.len()), (22, 3), "the pieces that need no particles");
+    assert_eq!((r.generators.len(), r.effects.len()), (54, 3), "22 shader and 32 particle generators, 3 effects");
+    e.assets.particle_cap = 20_000;
     let lib = r.into_library();
-    let pieces: Vec<_> =
-        lib.generators().iter().chain(lib.all()).filter(|t| t.def.fosfora.is_some()).cloned().collect();
+    let only = std::env::var("OPENVJ_FOSFORA_ONLY").ok();
+    let pieces: Vec<_> = lib
+        .generators()
+        .iter()
+        .chain(lib.all())
+        .filter(|t| t.def.fosfora.is_some() && only.as_ref().is_none_or(|o| o.split(',').any(|o| t.id().contains(o))))
+        .cloned()
+        .collect();
     set_library(lib);
     // Something with edges and colour for the three that read the picture under them.
     let mut under = Composition::new(w, h, 1, 1);

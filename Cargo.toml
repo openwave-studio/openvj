@@ -11,6 +11,7 @@ repository = "https://github.com/openwave-studio/openvj"
 [workspace.dependencies]
 openvj-audio = { path = "crates/openvj-audio" }
 openvj-core = { path = "crates/openvj-core" }
+openvj-particles = { path = "crates/openvj-particles" }
 openvj-media = { path = "crates/openvj-media", default-features = false }
 openvj-render = { path = "crates/openvj-render" }
 openvj-resolume = { path = "crates/openvj-resolume" }

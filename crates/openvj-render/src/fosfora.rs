@@ -8,7 +8,10 @@
 //! libraries and the file's shader, all unchanged. The finish (bloom, colour fringe, tone
 //! map, vignette, grain) is fosfora's bloom and composite shaders.
 
-use openvj_core::fosfora::{PARAM_SLOTS, PassInput, Pfx};
+use openvj_core::fosfora::{PARAM_SLOTS, ParticleQuality, Particles, PassInput, Pfx};
+use openvj_particles::audio::features::AudioFeatures;
+use openvj_particles::system::ParticleSystem;
+use openvj_particles::types::ParticleDef;
 use openvj_core::isf::{EffectDef, InputType};
 
 use super::*;
@@ -148,8 +151,80 @@ pub(crate) fn check(def: &EffectDef, pfx: &Pfx) -> Result<(), String> {
             return Err(format!("{} has no fs_main fragment function", pass.shader));
         }
     }
+    if let Some(particles) = &pfx.particles {
+        let section = particle_def(particles).map_err(|e| format!("{}: {e}", def.name))?;
+        if let Some(what) = openvj_particles::build::unsupported(&section) {
+            return Err(format!("{} needs {what}, which openVJ doesn't have yet", def.name));
+        }
+        if let Some(sim) = &particles.sim {
+            let module = validate(&openvj_particles::build::compute_source(sim))
+                .map_err(|e| format!("{} ({}): {e}", def.name, section.compute_shader))?;
+            if !module.entry_points.iter().any(|e| e.name == "cs_main" && e.stage == naga::ShaderStage::Compute) {
+                return Err(format!("{} has no cs_main compute function", section.compute_shader));
+            }
+        }
+    }
     Ok(())
 }
+
+/// A file's particle section, read the way fosfora reads it.
+fn particle_def(particles: &Particles) -> Result<ParticleDef, String> {
+    serde_json::from_value(particles.section.clone()).map_err(|e| format!("particles section: {e}"))
+}
+
+/// Particles a piece gets when it is drawn small: a thumbnail or the preview.
+const SMALL_PARTICLES: u32 = 20_000;
+
+/// The audio values of a frame's value block, under the names the particle simulation
+/// reads them by.
+fn features(u: &[f32; BLOCK]) -> AudioFeatures {
+    let mut f = AudioFeatures {
+        sub_bass: u[4],
+        bass: u[5],
+        low_mid: u[6],
+        mid: u[7],
+        upper_mid: u[8],
+        presence: u[9],
+        brilliance: u[10],
+        rms: u[11],
+        kick: u[12],
+        centroid: u[13],
+        flux: u[14],
+        flatness: u[15],
+        rolloff: u[16],
+        bandwidth: u[17],
+        zcr: u[18],
+        onset: u[19],
+        beat: u[20],
+        beat_phase: u[21],
+        bpm: u[22],
+        beat_strength: u[23],
+        dominant_chroma: u[42],
+        bar_phase: u[79],
+        pan: u[81],
+        stereo_width: u[82],
+        stereo_corr: u[83],
+        buildup: u[85],
+        drop: u[86],
+        percussive_energy: u[87],
+        harmonic_energy: u[88],
+        harmonic_ratio: u[89],
+        band_pan_sub_bass: u[BAND_PAN],
+        band_pan_bass: u[BAND_PAN + 1],
+        band_pan_low_mid: u[BAND_PAN + 2],
+        band_pan_mid: u[BAND_PAN + 3],
+        band_pan_upper_mid: u[BAND_PAN + 4],
+        band_pan_presence: u[BAND_PAN + 5],
+        band_pan_brilliance: u[BAND_PAN + 6],
+        ..Default::default()
+    };
+    f.mfcc.copy_from_slice(&u[44..57]);
+    f.chroma.copy_from_slice(&u[CHROMA..CHROMA + 12]);
+    f
+}
+
+/// A piece's particle system, as the frame's recorded step and the visual share it.
+type SharedParticles = Arc<std::sync::Mutex<ParticleSystem>>;
 
 /// One compiled pass.
 struct PassPipe {
@@ -495,6 +570,11 @@ pub(crate) struct FosforaVisual {
     totals: Vec<f64>,
     buffers: Option<Buffers>,
     error: Option<String>,
+    /// The particle system of a particle piece, with what it was built for: the file's
+    /// version, the quality and the most particles it may have.
+    particles: Option<(SharedParticles, (u64, ParticleQuality, u32))>,
+    /// A frame's particle count has been copied out and not asked for yet.
+    count_due: bool,
 }
 
 /// The uniform buffers of one use. Written while recording; every write lands before the
@@ -687,7 +767,8 @@ impl FosforaVisual {
         if self.version != ty.version || self.size != size || self.targets.len() != pfx.passes.len() {
             // New, its file changed or the picture changed size: start from black.
             let buffers = self.buffers.take();
-            *self = Self { version: ty.version, size, buffers, ..Default::default() };
+            let particles = self.particles.take();
+            *self = Self { version: ty.version, size, buffers, particles, ..Default::default() };
             self.targets = pfx
                 .passes
                 .iter()
@@ -703,6 +784,55 @@ impl FosforaVisual {
         let norm = fx.values(io.inputs);
         let block = self.block(&ty, io, &norm, size, dt, cx.now);
         self.frame = self.frame.wrapping_add(1);
+
+        // The particles: built on first use and again when the file or the quality changes,
+        // then given this frame's clock, settings and audio.
+        let mut particles = None;
+        let mut velocity = None;
+        if let Some(section) = &pfx.particles {
+            let cap = match (io.full, cx.assets.particle_cap) {
+                (true, cap) => cap,
+                (false, 0) => SMALL_PARTICLES,
+                (false, cap) => cap.min(SMALL_PARTICLES),
+            };
+            let key = (ty.version, cx.assets.particle_quality, cap);
+            if self.particles.as_ref().is_none_or(|(_, built)| *built != key) {
+                self.particles = None;
+                self.count_due = false;
+                let built = particle_def(section).and_then(|def| {
+                    let def = openvj_particles::build::scaled(&def, key.1.multiplier(), cap, device);
+                    openvj_particles::build::build(device, &gpu.queue, &def, section.sim.as_deref(), &section.assets)
+                });
+                match built {
+                    Ok(mut ps) => {
+                        ps.resize_compute_raster(device, size.0, size.1);
+                        ps.resize_wboit(device, size.0, size.1);
+                        self.particles = Some((Arc::new(std::sync::Mutex::new(ps)), key));
+                    }
+                    Err(e) => {
+                        self.error = Some(format!("{}: {e}", ty.def.name));
+                        return None;
+                    }
+                }
+            }
+            if let Some((shared_ps, _)) = &self.particles {
+                let mut ps = shared_ps.lock().unwrap_or_else(|e| e.into_inner());
+                if ps.raster_size().is_some_and(|s| s != size) || ps.wboit_size().is_some_and(|s| s != size) {
+                    ps.resize_compute_raster(device, size.0, size.1);
+                    ps.resize_wboit(device, size.0, size.1);
+                }
+                // Last frame's count was copied out when that frame ran; ask for it now.
+                if self.count_due {
+                    ps.request_counter_readback();
+                }
+                self.count_due = !self.count_due;
+                let mut values = [0.0; PARAM_SLOTS];
+                values.copy_from_slice(&block[PARAMS..PARAMS + PARAM_SLOTS]);
+                ps.prepare(dt, block[0], [size.0 as f32, size.1 as f32], &values, &features(&block));
+                velocity = ps.particle_velocity().map(|(view, _)| view.clone());
+                particles = Some(shared_ps.clone());
+            }
+        }
         let buffers = self.buffers.get_or_insert_with(|| Buffers::new(device));
         let queue = &gpu.queue;
         queue.write_buffer(&buffers.block, 0, bytemuck::cast_slice(&block));
@@ -735,6 +865,7 @@ impl FosforaVisual {
             for (n, input) in pass.inputs.iter().enumerate() {
                 let view = match *input {
                     PassInput::Backdrop => &io.src.view,
+                    PassInput::ParticleVelocity => velocity.as_ref().unwrap_or(&gpu.blank.view),
                     PassInput::Pass { index, prev: true } => &pick(index, 1 - g).view,
                     PassInput::Pass { index, prev: false } => &pick(index, g).view,
                 };
@@ -775,6 +906,10 @@ impl FosforaVisual {
         }
         let last = pfx.passes.len() - 1;
         let scene = pick(last, if pfx.passes[last].feedback { parity } else { 0 }).clone();
+        // Particles are drawn onto the last pass's picture, under the finish.
+        let pass_steps = steps.len();
+        let scene_view = scene.view.clone();
+        let queue_for_step = gpu.queue.clone();
 
         // The finish: bloom at a quarter of the size, then fosfora's composite.
         let f = &pfx.finish;
@@ -867,7 +1002,19 @@ impl FosforaVisual {
 
         cx.passes.push(Pass {
             draw: Draw::Custom(Box::new(move |encoder: &mut wgpu::CommandEncoder| {
-                for step in &steps {
+                let mut particles = particles.as_ref().map(|p| p.lock().unwrap_or_else(|e| e.into_inner()));
+                // The simulation runs first, so passes that read the particles' velocity
+                // picture get this frame's.
+                if let Some(ps) = &particles {
+                    ps.dispatch(encoder, &queue_for_step);
+                }
+                for (n, step) in steps.iter().enumerate() {
+                    if n == pass_steps
+                        && let Some(ps) = &mut particles
+                    {
+                        ps.render(encoder, &queue_for_step, &scene_view);
+                        ps.flip();
+                    }
                     let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("fosfora"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -50,7 +50,7 @@ fn init_gpu() -> Result<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queu
         label: Some("openVJ"),
         // DXV and HAP frames are uploaded block-compressed when the GPU can sample BC.
         required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+        required_limits: openvj_render::device_limits(&adapter.limits()),
         ..Default::default()
     }))
     .context("could not open the GPU device")?;
