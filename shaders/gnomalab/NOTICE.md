@@ -7,7 +7,7 @@ runtime as data files.
 
 Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 
-## Included (18 files)
+## Included (24 files)
 
 | File | Credit |
 | --- | --- |
@@ -16,25 +16,25 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Gn Brutalist Crush.fs | Gnomalab |
 | Gn Datamosh.fs | Gnomalab |
 | Gn Edge Turbulence.fs | Gnomalab |
+| Gn FlowMap 1.0.0.fs | Gnomalab |
 | Gn Glitch Control.fs | Gnomalab |
+| Gn Glitch FlowMap.fs | Gnomalab |
 | Gn Modulation Synth.fs | Gnomalab |
 | Gn Pixel Melt.fs | Gnomalab |
+| Gn Pixel Repeat.fs | Gnomalab |
 | Gn Pixel Sort Clean.fs | Gnomalab |
 | Gn Pixel Sorting.fs | Gnomalab |
+| Gn Pixort AE.fs | Gnomalab |
+| Gn Pixort Flow Map.fs | Gnomalab |
 | Gn Pixort S3.fs | Gnomalab |
 | Gn Q-Smear Noise.fs | Gnomalab |
 | Gn Signal Trinity.fs | Gnomalab |
+| Gn Slit-scan.fs | Gnomalab |
 | Gn Topo Scan.fs | Gnomalab |
 | Gn Vandalizer.fs | Gnomalab |
 | Gn Vasulkas FX.fs | Gnomalab |
 | Gn XORmear.fs | Gnomalab |
 | Gn XORter.fs | Gnomalab |
 
-## Left out: don't load in openVJ yet (6 files)
+## Left out: don't load in openVJ yet (0 files)
 
-- `Gn FlowMap 1.0.0.fs`: image input "flowMapImage" isn't supported yet
-- `Gn Glitch FlowMap.fs`: image input "flowMapImage" isn't supported yet
-- `Gn Pixel Repeat.fs`: image input "maskImage" isn't supported yet
-- `Gn Pixort AE.fs`: image input "maskImage" isn't supported yet
-- `Gn Pixort Flow Map.fs`: image input "flowMapImage" isn't supported yet
-- `Gn Slit-scan.fs`: image input "mapImage" isn't supported yet

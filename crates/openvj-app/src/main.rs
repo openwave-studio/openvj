@@ -19,6 +19,7 @@ mod prefs;
 mod shadertoy_import;
 mod synth_controls;
 mod syphon_out;
+mod transitions;
 mod xray;
 
 use std::cell::RefCell;
@@ -346,6 +347,24 @@ fn main() -> Result<()> {
         });
     }
 
+    // The same pickers on effect cards, for an effect's image inputs.
+    {
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        ui.global::<ClipLinks>().on_effect_picked(move |scope, effect, key, index| {
+            let (effect, index) = (effect.max(0) as usize, index.max(0) as usize);
+            let choice = app.try_borrow_mut().ok().and_then(|mut a| a.effect_link_choice(scope, effect, &key, index));
+            if choice == Some(app::LinkChoice::ChooseFile) {
+                let dialog =
+                    rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).set_title("Choose an image");
+                if let Some(path) = dialog.pick_file() {
+                    with_app(&app, &w, &o, |a| a.effect_link_file(scope, effect, &key, &path));
+                }
+            } else {
+                with_app(&app, &w, &o, |a| a.effect_link_pick(scope, effect, &key, index));
+            }
+        });
+    }
+
     // The clip grid's right-click menus (ui/grid_menu.slint).
     {
         let g = ui.global::<GridMenu>();
@@ -595,7 +614,13 @@ fn main() -> Result<()> {
     on!(on_clip_restart, |a| a.clip_restart());
     on!(on_layer_renamed, |a, t: slint::SharedString| a.layer_renamed(&t));
     on!(on_clip_play_mode_picked, |a, i: i32| a.clip_play_mode(i.max(0) as usize));
-    on!(on_clip_transition_picked, |a, i: i32| a.clip_transition(i.max(0) as usize));
+    {
+        let g = ui.global::<Transitions>();
+        let (a, w2, o2) = (app.clone(), w.clone(), o.clone());
+        g.on_picked(move |key| with_app(&a, &w2, &o2, |a| a.clip_transition(&key)));
+        let (a, w2, o2) = (app.clone(), w.clone(), o.clone());
+        g.on_search(move |text| with_app(&a, &w2, &o2, |a| a.transition_search(&text)));
+    }
     on!(on_clip_transition_length_picked, |a, i: i32| a.clip_transition_length(i.max(0) as usize));
     on!(on_clip_autopilot_picked, |a, i: i32| a.clip_autopilot(i.max(0) as usize));
     on!(on_clip_router_input_picked, |a, i: i32| a.clip_router_input(i.max(0) as usize));

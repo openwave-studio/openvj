@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Imports MIT-licensed ISF packs into shaders/<pack>/.
+"""Imports MIT-licensed shader packs into shaders/<pack>/.
 
 Packs (see PACKS below):
+  - gl-transitions: transitions between two pictures (https://github.com/gl-transitions/gl-transitions),
+    .glsl files that openVJ reads as they are
   - vidvox: the ISF collection VDMX ships (https://github.com/Vidvox/ISF-Files)
   - gnomalab: Gnomalab's VDMX ISF Effects Suite (https://github.com/Gnomalab/VDMX-ISF-Effects-Suite)
 
@@ -10,7 +12,7 @@ upstream LICENSE and a NOTICE.md. Files are copied unchanged.
 
 The script:
   1. fetches each pack's pinned commit (or uses --src <pack>=<checkout>),
-  2. copies the .fs files, and the pictures they import, into one flat folder per pack,
+  2. copies the .fs files (.glsl for gl-transitions), and the pictures they import, into one flat folder per pack,
   3. drops the files openVJ can't load yet (checked with the check_isf example over the
      whole shaders/ folder, so an id already used by another bundled pack also drops out),
   4. writes LICENSE and NOTICE.md.
@@ -28,6 +30,18 @@ import tempfile
 from pathlib import Path
 
 PACKS = {
+    "gl-transitions": {
+        "title": "GL Transitions",
+        "repo": "https://github.com/gl-transitions/gl-transitions.git",
+        "url": "https://github.com/gl-transitions/gl-transitions",
+        "commit": "938f483816ad85bfb93d5ea20201e9be211f3d07",
+        "folder": "transitions",
+        "glob": "*.glsl",
+        "holder": "© 2017-present gl-transitions contributors",
+        "credit": "gl-transitions contributors",
+        "licence": "They are under the MIT licence (see LICENSE in this folder) unless a file's own header\n"
+        "names another one (two do: BSD 2 Clause and BSD 3 Clause, with their notices in the file).",
+    },
     "vidvox": {
         "title": "Vidvox ISF files",
         "repo": "https://github.com/Vidvox/ISF-Files.git",
@@ -65,6 +79,12 @@ def header(src: str) -> dict:
         return {}
 
 
+def comment_header(src: str) -> dict:
+    """The `// Author: …` line of a gl-transitions file, as an ISF CREDIT."""
+    m = re.search(r"^\s*//\s*Author:\s*(.+)$", src, re.M)
+    return {"CREDIT": m.group(1).strip()} if m else {}
+
+
 def fetch(pack: dict, tmp: Path, name: str) -> Path:
     src = tmp / name
     subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", pack["repo"], str(src)], check=True)
@@ -95,13 +115,15 @@ def main() -> int:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         kept[name] = {}
-        for path in sorted((src / pack["folder"]).rglob("*.fs")):
+        glob = pack.get("glob", "*.fs")
+        for path in sorted((src / pack["folder"]).rglob(glob)):
             dest = out / path.name
             if dest.exists():
                 continue
             data = path.read_bytes()
             dest.write_bytes(data)
-            kept[name][dest] = header(data.decode("utf-8", "replace"))
+            text = data.decode("utf-8", "replace")
+            kept[name][dest] = header(text) if glob == "*.fs" else comment_header(text)
             # Pictures the file imports (`IMPORTED`), which sit next to it.
             imported = kept[name][dest].get("IMPORTED") or {}
             entries = imported.values() if isinstance(imported, dict) else imported
@@ -156,7 +178,8 @@ def main() -> int:
             "",
             f"These shaders come from [{pack['title']}]({pack['url']})",
             f"(commit `{commit}`), {pack['holder']}.",
-            "They are under the MIT licence (see LICENSE in this folder). openVJ loads them at",
+            pack.get("licence", "They are under the MIT licence (see LICENSE in this folder).")
+            + " openVJ loads them at",
             "runtime as data files.",
             "",
             "Imported with `scripts/import-isf-packs.py`. Files are unchanged.",

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::visual::{FrameCx, Visual, VisualIo};
+use openvj_core::Link;
 
 impl Assets {
     /// The pipeline for an effect type, compiled on first use and again when its file changed.
@@ -96,7 +97,7 @@ impl Visual for IsfVisual {
     /// Records the file's passes. The last one draws straight into `io.dst` when given, else
     /// into the file's own buffer or a leased picture.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { src, dst, time, inputs, .. } = *io;
+        let VisualIo { src, dst, time, inputs, pictures, .. } = *io;
         let fx = io.fx()?;
         let ty = fx.ty()?;
         let compiled = cx.assets.compiled(cx.gpu, &ty)?;
@@ -110,6 +111,20 @@ impl Visual for IsfVisual {
                     None => cx.gpu.blank.view.clone(),
                 };
                 (name.clone(), view)
+            })
+            .collect();
+        // The pictures picked for the file's image inputs: an image file, or what a layer,
+        // a group or the composition last drew. Anything missing reads transparent.
+        let linked: Vec<(&str, wgpu::TextureView)> = ty
+            .def
+            .extra_images()
+            .filter_map(|input| {
+                let view = match fx.links.get(&input.name)? {
+                    Link::File { path } => cx.assets.imported_view(cx.gpu, path),
+                    Link::Router { input } => cx.routes.get(input)?.view.clone(),
+                    Link::Pool { .. } => return None,
+                };
+                Some((input.name.as_str(), view))
             })
             .collect();
         let (w, h) = dst.map_or((src.width, src.height), |d| (d.width, d.height));
@@ -134,6 +149,9 @@ impl Visual for IsfVisual {
             if !v.is_empty() {
                 values.set(&input.name, &v);
             }
+        }
+        if let Some(progress) = io.progress {
+            values.set(openvj_core::gl_transition::PROGRESS, &[progress.clamp(0.0, 1.0)]);
         }
         let bands = inputs.bands;
         let sig = &inputs.band_signals;
@@ -225,11 +243,20 @@ impl Visual for IsfVisual {
                         _ => None,
                     }) {
                         if fft { cx.isf_audio.fft_view.clone() } else { cx.isf_audio.wave_view.clone() }
+                    } else if let Some((_, t)) = pictures.iter().find(|(n, _)| n == name) {
+                        t.view.clone()
                     } else if let Some((_, v)) = imported.iter().find(|(n, _)| n == name) {
                         v.clone()
-                    } else {
-                        let buf = state.buffers.get(name)?;
+                    } else if let Some(buf) = state.buffers.get(name) {
                         buf.pair[buf.latest].view.clone()
+                    } else if ty.def.extra_images().any(|i| &i.name == name) {
+                        // An image input nobody handed a picture for: the one the VJ picked.
+                        linked
+                            .iter()
+                            .find(|(n, _)| n == name)
+                            .map_or_else(|| cx.gpu.blank.view.clone(), |(_, v)| v.clone())
+                    } else {
+                        return None;
                     };
                     Some((*binding, view))
                 })

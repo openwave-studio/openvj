@@ -17,7 +17,13 @@ fn main() {
         let first = e.message.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
         println!("ERROR\t{}\t{first}", e.path.display());
     }
-    println!("{} effects, {} generators, {} errors", r.effects.len(), r.generators.len(), r.errors.len());
+    println!(
+        "{} effects, {} generators, {} transitions, {} errors",
+        r.effects.len(),
+        r.generators.len(),
+        r.transitions.len(),
+        r.errors.len()
+    );
     if !r.errors.is_empty() {
         std::process::exit(1);
     }

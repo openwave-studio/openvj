@@ -44,6 +44,12 @@ pub(crate) trait Visual: Send {
 pub(crate) struct VisualIo<'a> {
     /// The picture in: an effect's input, a transparent texel for a generator.
     pub src: &'a Target,
+    /// More pictures in, by the name the visual reads them under (an ISF image input): a
+    /// transition's `startImage` and `endImage`. A named picture nobody hands in reads
+    /// transparent.
+    pub pictures: &'a [(&'a str, &'a Target)],
+    /// How far a transition has got, 0 to 1. It drives the visual's `progress` input.
+    pub progress: Option<f32>,
     /// Where the result must go, when the caller needs it in a picture of its own.
     pub dst: Option<&'a Target>,
     /// What to draw, as the composition holds it.

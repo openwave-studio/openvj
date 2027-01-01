@@ -59,7 +59,7 @@ impl Engine {
         } else {
             self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
         };
-        match self.run_visual(passes, what, key, &blank, Some(&dst), time, inputs, slot != 2) {
+        match self.run_visual(passes, what, key, &blank, Some(&dst), time, inputs, slot != 2, &[], None) {
             Some(out) if out.id != target.id => passes.push(Self::blend_pass(target, &out, &out, MODE_MIX, 1.0)),
             Some(_) => {}
             None => passes.push(Pass::clear(target, TRANSPARENT)),
@@ -68,21 +68,30 @@ impl Engine {
     }
 
     /// Keeps a route texture for every input a playing (or previewed) Layer Router clip
-    /// reads, and lets go of the rest.
+    /// reads, and every one an effect or generator takes a picture from (a Shapes clip's
+    /// colours, an ISF image input), and lets go of the rest.
     pub(crate) fn keep_routes(&mut self, comp: &Composition, preview: Option<ClipId>) {
+        // Every chain that draws, and the sources of the clips that play.
+        let mut chains: Vec<&[Effect]> = vec![&comp.effects];
+        chains.extend(comp.groups.iter().map(|g| g.effects.as_slice()));
+        chains.extend(comp.layers.iter().map(|l| l.effects.as_slice()));
+        let mut wanted: HashSet<RouterInput> = HashSet::new();
         let ids = comp.live_clip_ids().into_iter().chain(preview);
-        let wanted: HashSet<RouterInput> = ids
-            .filter_map(|id| comp.layers.iter().find_map(|l| l.clip_by_id(id)))
-            .filter_map(|c| match &c.source {
-                ClipSource::Router { input } => Some(*input),
-                // A Shapes clip that takes its colours from a layer's picture.
-                ClipSource::Isf { generator } => generator.links.values().find_map(|l| match l {
-                    openvj_core::Link::Router { input } => Some(*input),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .collect();
+        for clip in ids.filter_map(|id| comp.layers.iter().find_map(|l| l.clip_by_id(id))) {
+            chains.push(&clip.effects);
+            match &clip.source {
+                ClipSource::Router { input } => {
+                    wanted.insert(*input);
+                }
+                ClipSource::Isf { generator } => chains.push(std::slice::from_ref(generator)),
+                _ => {}
+            }
+        }
+        for link in chains.iter().flat_map(|c| c.iter()).filter(|fx| fx.enabled).flat_map(|fx| fx.links.values()) {
+            if let openvj_core::Link::Router { input } = link {
+                wanted.insert(*input);
+            }
+        }
         let size = self.size();
         self.routes.retain(|input, t| wanted.contains(input) && (t.width, t.height) == size);
         for input in wanted {
@@ -124,6 +133,8 @@ impl Engine {
 
     /// Records one frame of the visual `what` names: the instance `key`, made on first use and
     /// kept while it is used every frame. See [`visual::Visual::record`] for the result.
+    /// `pictures` are more pictures in, by name, and `progress` a transition's progress
+    /// (see [`visual::VisualIo`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_visual(
         &mut self,
@@ -135,6 +146,8 @@ impl Engine {
         time: f64,
         inputs: &ModInputs,
         full: bool,
+        pictures: &[(&str, &Target)],
+        progress: Option<f32>,
     ) -> Option<Target> {
         self.fx_seen.insert(key);
         let visual = self.instances.entry(key).or_insert_with(|| visual::make(what));
@@ -157,7 +170,42 @@ impl Engine {
             frame_no: self.frame_no,
             size: (self.targets.output.width, self.targets.output.height),
         };
-        visual.record(&mut cx, &visual::VisualIo { src, dst, what, time, inputs, head: self.head_now, full })
+        let head = self.head_now;
+        visual.record(&mut cx, &visual::VisualIo { src, dst, pictures, progress, what, time, inputs, head, full })
+    }
+
+    /// Mixes `from` and `to` into `dst` with a shader transition at `progress`: the two are
+    /// handed in as `startImage` and `endImage`. Without a transition, or when its file is
+    /// missing or doesn't compile, they crossfade.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn transition_passes(
+        &mut self,
+        passes: &mut Vec<Pass>,
+        transition: Option<&Effect>,
+        layer: usize,
+        from: &Target,
+        to: &Target,
+        dst: &Target,
+        progress: f32,
+        now: f64,
+        inputs: &ModInputs,
+    ) {
+        use openvj_core::gl_transition::{END_IMAGE, START_IMAGE};
+        let out = transition.and_then(|fx| {
+            // One instance per layer, so a copied clip's transition can run on two at once.
+            let key = visual::Key::Fx(fx.uid ^ ((layer as u64 + 1) << 40));
+            let pictures = [(START_IMAGE, from), (END_IMAGE, to)];
+            let what = visual::What::Effect(fx);
+            self.run_visual(passes, what, key, from, Some(dst), now, inputs, true, &pictures, Some(progress))
+        });
+        match out {
+            Some(out) if out.id == dst.id => {}
+            Some(out) => {
+                passes.push(Self::blend_pass(dst, &out, &out, MODE_MIX, 0.0));
+                self.pool.release(&out);
+            }
+            None => passes.push(Self::blend_pass(dst, from, to, MODE_MIX, progress)),
+        }
     }
 
     /// Runs `src` through the enabled effects of a chain and returns the target holding the
@@ -184,6 +232,8 @@ impl Engine {
                 now,
                 inputs,
                 true,
+                &[],
+                None,
             );
             let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
@@ -368,6 +418,31 @@ impl Engine {
                 pair => pair,
             };
             let (src, opacity) = match (incoming, outgoing) {
+                // A shader transition mixes the two clips itself; a clip coming in on an
+                // empty layer transitions from a transparent picture.
+                (Some((inc, inc_t)), out) if frame.shader.is_some() && frame.crossfade && frame.mix < 1.0 => {
+                    let from = match out {
+                        Some((out, out_t)) => {
+                            self.draw_clip(&mut passes, &t, out, out_t, &t.clip_a, now, &out_inputs, preview, 0);
+                            t.clip_a.clone()
+                        }
+                        None => self.gpu.blank.clone(),
+                    };
+                    self.draw_clip(&mut passes, &t, inc, inc_t, &t.clip_b, now, &inc_inputs, preview, 0);
+                    self.transition_passes(
+                        &mut passes,
+                        frame.shader,
+                        layer_index,
+                        &from,
+                        &t.clip_b,
+                        &t.layer_mix,
+                        frame.mix,
+                        now,
+                        &inc_inputs,
+                    );
+                    let gain = frame.gains.1 + (frame.gains.0 - frame.gains.1) * frame.mix;
+                    (&t.layer_mix, layer_opacity * gain)
+                }
                 (Some((clip, time)), None) => {
                     self.draw_clip(&mut passes, &t, clip, time, &t.clip_a, now, &inc_inputs, preview, 0);
                     (&t.clip_a, layer_opacity * frame.weights.1 * frame.gains.0)

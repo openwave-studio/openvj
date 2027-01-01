@@ -97,7 +97,8 @@ impl EffectType {
 
     /// An ISF generator: it has no `inputImage` and draws on its own, so it plays as a clip.
     pub fn is_generator(&self) -> bool {
-        !self.def.inputs.iter().any(|i| i.name == "inputImage" && i.ty == crate::isf::InputType::Image)
+        !self.def.is_transition()
+            && !self.def.inputs.iter().any(|i| i.name == "inputImage" && i.ty == crate::isf::InputType::Image)
     }
 }
 
@@ -116,6 +117,8 @@ pub struct EffectError {
 pub struct EffectLibrary {
     types: Vec<Arc<EffectType>>,
     generators: Vec<Arc<EffectType>>,
+    /// Transitions between two clips, by name. They are picked in the Clip tab.
+    transitions: Vec<Arc<EffectType>>,
     /// Folder files that failed to load.
     pub errors: Vec<EffectError>,
     /// Changes every time the library is replaced.
@@ -128,6 +131,7 @@ impl EffectLibrary {
         Self {
             types: builtin_types().to_vec(),
             generators: builtin_generators().to_vec(),
+            transitions: Vec::new(),
             errors: Vec::new(),
             generation: 0,
         }
@@ -148,7 +152,22 @@ impl EffectLibrary {
         self
     }
 
-    /// The effects, in browser order. Generators aren't included.
+    /// Adds transitions (files that mix a start and an end picture).
+    pub fn with_transitions(mut self, transitions: Vec<Arc<EffectType>>) -> Self {
+        self.transitions = transitions.into_iter().filter(|t| !is_builtin(t.id())).collect();
+        self
+    }
+
+    /// The transitions, by name.
+    pub fn transitions(&self) -> &[Arc<EffectType>] {
+        &self.transitions
+    }
+
+    pub fn transition(&self, id: &str) -> Option<&Arc<EffectType>> {
+        self.transitions.iter().find(|t| t.def.id == id)
+    }
+
+    /// The effects, in browser order. Generators and transitions aren't included.
     pub fn all(&self) -> &[Arc<EffectType>] {
         &self.types
     }
@@ -328,7 +347,7 @@ impl Effect {
     /// Its type, or `None` when the effect file isn't available.
     pub fn ty(&self) -> Option<Arc<EffectType>> {
         let lib = library();
-        lib.get(&self.kind).or_else(|| lib.generator(&self.kind)).cloned()
+        lib.get(&self.kind).or_else(|| lib.generator(&self.kind)).or_else(|| lib.transition(&self.kind)).cloned()
     }
 
     /// Display name, falling back to the id for a missing effect.
