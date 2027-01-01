@@ -34,7 +34,8 @@ use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
     LayerData, Lib, LibChip, LibSideRow, LibTile, MainWindow, MappingWindow, MediaTile, MidiLearn, MilkPack, ModNames,
-    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline,
+    OutputWindow, ParamData, Pl, PresetRow, Shadertoy, SynthLayer, SyphonOutputData, Timeline, TransitionRow,
+    Transitions,
 };
 
 // The effect card and chain menus: copy/paste and presets.
@@ -77,10 +78,15 @@ mod scope {
     pub const OVERLAY: i32 = 12;
     /// The selected layer's media overlay colour; the owner is ignored.
     pub const OVERLAY_LOOK: i32 = 13;
+    /// The selected clip's shader transition; the owner is ignored.
+    pub const CLIP_TRANSITION: i32 = 14;
 
     /// Scopes whose parameters belong to an effect (a chain entry or a Transform).
     pub fn is_effect(scope: i32) -> bool {
-        matches!(scope, COMP_FX | LAYER_FX | GROUP_FX | CLIP_FX | LAYER_TF | CLIP_TF | LAYER_LOOK | OVERLAY_LOOK)
+        matches!(
+            scope,
+            COMP_FX | LAYER_FX | GROUP_FX | CLIP_FX | LAYER_TF | CLIP_TF | LAYER_LOOK | OVERLAY_LOOK | CLIP_TRANSITION
+        )
     }
 }
 
@@ -379,6 +385,13 @@ pub struct App {
     /// The selected layer's META look, as a one-effect chain.
     layer_look: EffectModels,
     clip_tf: EffectModels,
+    /// The settings of the selected clip's shader transition.
+    transition_params: Rc<VecModel<ParamData>>,
+    /// The Transition picker's lines and the search text they were made for.
+    transition_rows: Rc<VecModel<TransitionRow>>,
+    transition_query: String,
+    /// The effect library the picker's lines were made from.
+    transition_generation: Option<u64>,
 
     /// Undo and redo of edits made in the UI (see [`openvj_core::history`]).
     pub history: openvj_core::history::History,
@@ -542,6 +555,10 @@ impl App {
             layer_tf: EffectModels::default(),
             layer_look: EffectModels::default(),
             clip_tf: EffectModels { restartable: true, ..Default::default() },
+            transition_params: Rc::new(VecModel::default()),
+            transition_rows: Rc::new(VecModel::default()),
+            transition_query: String::new(),
+            transition_generation: None,
             history: openvj_core::history::History::new(),
             grid_dirty: true,
             props_dirty: true,
@@ -613,7 +630,9 @@ impl App {
         let names =
             |v: Vec<&str>| ModelRc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>()));
         ui.set_play_modes(names(PlayMode::ALL.iter().map(|m| m.name()).collect()));
-        ui.set_transition_styles(names(ClipTransition::STYLE_NAMES.to_vec()));
+        let transitions = ui.global::<Transitions>();
+        transitions.set_rows(ModelRc::from(self.transition_rows.clone()));
+        transitions.set_params(ModelRc::from(self.transition_params.clone()));
         let lengths: Vec<SharedString> =
             ClipTransition::LENGTHS.iter().map(|s| openvj_core::length_label(*s).into()).collect();
         ui.set_transition_lengths(ModelRc::new(VecModel::from(lengths)));
@@ -1336,6 +1355,7 @@ impl App {
         if self.browser_dirty {
             self.browser_dirty = false;
             self.sync_browser(ui);
+            self.sync_transition_rows();
         }
         if self.library_dirty {
             self.library_dirty = false;
@@ -1504,7 +1524,7 @@ impl App {
                 ),
             ],
         );
-        self.comp_fx.update(&comp.effects, &inputs);
+        self.comp_fx.update(&comp.effects, comp, &inputs);
 
         match comp.layers.get(self.selected_layer) {
             Some(layer) => {
@@ -1518,9 +1538,9 @@ impl App {
                         volume_row(LAYER_VOLUME_INDEX, layer.volume_db),
                     ],
                 );
-                self.layer_fx.update(&layer.effects, &inputs);
-                self.layer_tf.update(std::slice::from_ref(&layer.transform), &inputs);
-                self.layer_look.update(std::slice::from_ref(&layer.look), &inputs);
+                self.layer_fx.update(&layer.effects, comp, &inputs);
+                self.layer_tf.update(std::slice::from_ref(&layer.transform), comp, &inputs);
+                self.layer_look.update(std::slice::from_ref(&layer.look), comp, &inputs);
                 match &layer.overlay {
                     Some(o) => {
                         let speed = o.clip.speed;
@@ -1549,21 +1569,21 @@ impl App {
                                 flag(OV_FLIP_H, "Hor Flip", o.flip_h),
                             ],
                         );
-                        self.overlay_look.update(std::slice::from_ref(&o.look), &inputs);
+                        self.overlay_look.update(std::slice::from_ref(&o.look), comp, &inputs);
                     }
                     None => {
                         update_model(&self.overlay_params, Vec::new());
-                        self.overlay_look.update(&[], &inputs);
+                        self.overlay_look.update(&[], comp, &inputs);
                     }
                 }
             }
             None => {
                 update_model(&self.layer_params, Vec::new());
-                self.layer_fx.update(&[], &inputs);
-                self.layer_tf.update(&[], &inputs);
-                self.layer_look.update(&[], &inputs);
+                self.layer_fx.update(&[], comp, &inputs);
+                self.layer_tf.update(&[], comp, &inputs);
+                self.layer_look.update(&[], comp, &inputs);
                 update_model(&self.overlay_params, Vec::new());
-                self.overlay_look.update(&[], &inputs);
+                self.overlay_look.update(&[], comp, &inputs);
             }
         }
 
@@ -1571,11 +1591,11 @@ impl App {
             Some(group) => {
                 let opacity = Param { value: group.opacity, modulation: group.opacity_mod };
                 update_model(&self.group_params, vec![param_row(0, "Opacity", &opacity, 1.0, &inputs, pct)]);
-                self.group_fx.update(&group.effects, &inputs);
+                self.group_fx.update(&group.effects, comp, &inputs);
             }
             None => {
                 update_model(&self.group_params, Vec::new());
-                self.group_fx.update(&[], &inputs);
+                self.group_fx.update(&[], comp, &inputs);
             }
         }
 
@@ -1585,8 +1605,13 @@ impl App {
             clip.and_then(|c| clip_param_ref(c, scope::CLIP_FX, e as i32, i).and_then(|r| c.macro_of(&r)))
                 .map_or(-1, |m| m as i32)
         };
-        self.clip_fx.update_marked(clip.map_or(&[][..], |c| &c.effects), &inputs, &mark);
-        self.clip_tf.update(clip.map_or(&[][..], |c| std::slice::from_ref(&c.transform)), &inputs);
+        self.clip_fx.update_marked(clip.map_or(&[][..], |c| &c.effects), comp, &inputs, &mark);
+        self.clip_tf.update(clip.map_or(&[][..], |c| std::slice::from_ref(&c.transform)), comp, &inputs);
+        let shader = clip.and_then(|c| c.transition.shader());
+        update_model(
+            &self.transition_params,
+            shader.map_or(Vec::new(), |fx| crate::transitions::param_rows(fx, &inputs)),
+        );
         if let Some(clip) = clip {
             if let ClipSource::Generator { kind } = clip.source {
                 for (i, spec) in kind.params().iter().enumerate() {
@@ -1906,7 +1931,9 @@ impl App {
             ui.set_clip_path(path.into());
             ui.set_preview_label(clip.name.as_str().into());
             ui.set_clip_play_mode(clip.play_mode.index() as i32);
-            ui.set_clip_transition(clip.transition.style_index() as i32);
+            let transitions = ui.global::<Transitions>();
+            transitions.set_current(crate::transitions::key(&clip.transition).into());
+            transitions.set_current_name(crate::transitions::name(&clip.transition).into());
             ui.set_clip_transition_has_length(clip.transition.has_length());
             let length = clip.transition.length().and_then(|l| ClipTransition::LENGTHS.iter().position(|s| *s == l));
             ui.set_clip_transition_length(length.map_or(-1, |i| i as i32));
@@ -2346,11 +2373,30 @@ impl App {
         }
     }
 
-    /// Transition picker in the Clip tab: Layer, Cut, Crossfade or Fade out, then in.
-    pub fn clip_transition(&mut self, style: usize) {
-        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c)) {
-            clip.transition = clip.transition.with_style(style);
+    /// Transition picker in the Clip tab: Layer, Cut, Crossfade, Fade out, then in, or a
+    /// shader transition (see [`crate::transitions::key`]).
+    pub fn clip_transition(&mut self, key: &str) {
+        if let Some(clip) = self.selected.and_then(|(l, c)| self.comp.clip_mut(l, c))
+            && let Some(picked) = crate::transitions::picked(&clip.transition, key)
+        {
+            clip.transition = picked;
             self.props_dirty = true;
+        }
+    }
+
+    /// The Transition picker's search text changed (or it opened, with none).
+    pub fn transition_search(&mut self, query: &str) {
+        self.transition_query = query.to_owned();
+        self.transition_generation = None;
+        self.sync_transition_rows();
+    }
+
+    /// Refreshes the Transition picker's lines when the search or the effect library changed.
+    pub(crate) fn sync_transition_rows(&mut self) {
+        let lib = library();
+        if self.transition_generation != Some(lib.generation) {
+            self.transition_generation = Some(lib.generation);
+            update_model(&self.transition_rows, crate::transitions::rows(&lib, &self.transition_query));
         }
     }
 
@@ -3526,6 +3572,7 @@ impl App {
             scope::LAYER_LOOK => self.comp.layers.get_mut(self.selected_layer).map(|l| &mut l.look),
             scope::OVERLAY_LOOK => self.comp.layers.get_mut(self.selected_layer)?.overlay.as_mut().map(|o| &mut o.look),
             scope::CLIP_TF => self.selected_clip_mut().map(|c| &mut c.transform),
+            scope::CLIP_TRANSITION => self.selected_clip_mut().and_then(|c| c.transition.shader_mut()),
             _ => self.effects_mut(scope)?.get_mut(usize::try_from(owner).ok()?),
         }
     }
@@ -4682,7 +4729,7 @@ fn beat_choice(beats: f32) -> usize {
 }
 
 /// A modulatable row; the display shows the live value. Double-clicking the bar resets it to `reset`.
-fn param_row(
+pub(crate) fn param_row(
     index: usize,
     name: &str,
     p: &Param,
@@ -4757,18 +4804,27 @@ fn fixed_row(index: usize, name: &str, value: f32, reset: f32, display: String) 
 struct EffectModels {
     effects: Rc<VecModel<EffectData>>,
     params: Vec<Rc<VecModel<ParamData>>>,
+    /// The pickers of each card's image inputs, kept so a card only redraws when they change.
+    links: Vec<ModelRc<crate::LinkRow>>,
     /// A clip's chain: its tempo mappings can restart when the clip launches.
     restartable: bool,
 }
 
 impl EffectModels {
-    fn update(&mut self, chain: &[Effect], inputs: &ModInputs) {
-        self.update_marked(chain, inputs, &|_, _| -1);
+    fn update(&mut self, chain: &[Effect], comp: &Composition, inputs: &ModInputs) {
+        self.update_marked(chain, comp, inputs, &|_, _| -1);
     }
 
     /// `mark(effect, index)` is the macro moving that parameter, or -1.
-    fn update_marked(&mut self, chain: &[Effect], inputs: &ModInputs, mark: &dyn Fn(usize, usize) -> i32) {
+    fn update_marked(
+        &mut self,
+        chain: &[Effect],
+        comp: &Composition,
+        inputs: &ModInputs,
+        mark: &dyn Fn(usize, usize) -> i32,
+    ) {
         self.params.resize_with(chain.len(), || Rc::new(VecModel::default()));
+        self.links.resize_with(chain.len(), ModelRc::default);
         let mut rows = Vec::with_capacity(chain.len());
         for (e, (fx, model)) in chain.iter().zip(&self.params).enumerate() {
             let mut params: Vec<ParamData> = match fx.ty() {
@@ -4792,12 +4848,17 @@ impl EffectModels {
             update_model(model, params);
             let source =
                 fx.ty().map(|t| t.def.source.clone()).filter(|u| u.starts_with("https://")).unwrap_or_default();
+            let links = links::link_rows_data(links::image_pickers(fx, comp));
+            if !links::same_rows(&self.links[e], &links) {
+                self.links[e] = ModelRc::new(VecModel::from(links));
+            }
             rows.push(EffectData {
                 kind: fx.kind.as_str().into(),
                 name: fx.name().into(),
                 enabled: fx.enabled,
                 source: source.into(),
                 params: ModelRc::from(model.clone()),
+                links: self.links[e].clone(),
             });
         }
         update_model(&self.effects, rows);

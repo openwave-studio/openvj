@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::visual::{FrameCx, Visual, VisualIo};
+use openvj_core::Link;
 
 impl Assets {
     /// The pipeline for an effect type, compiled on first use and again when its file changed.
@@ -57,6 +58,35 @@ impl Assets {
     }
 }
 
+/// The pictures ISF `audio` and `audioFFT` inputs read: the waveform (0.5 is silence) and
+/// the spectrum, [`SPECTRUM_BINS`] wide and one row high.
+pub(crate) struct IsfAudio {
+    wave: wgpu::Texture,
+    pub wave_view: wgpu::TextureView,
+    fft: wgpu::Texture,
+    pub fft_view: wgpu::TextureView,
+}
+
+impl IsfAudio {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let make = |label| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: SPECTRUM_BINS, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let (wave, fft) = (make("isf audio waveform"), make("isf audio spectrum"));
+        let (wave_view, fft_view) = (wave.create_view(&Default::default()), fft.create_view(&Default::default()));
+        Self { wave, wave_view, fft, fft_view }
+    }
+}
+
 /// One use of an ISF file, as an effect or a generator: its feedback buffers and frame count.
 #[derive(Default)]
 pub(crate) struct IsfVisual {
@@ -67,7 +97,7 @@ impl Visual for IsfVisual {
     /// Records the file's passes. The last one draws straight into `io.dst` when given, else
     /// into the file's own buffer or a leased picture.
     fn record(&mut self, cx: &mut FrameCx<'_>, io: &VisualIo<'_>) -> Option<Target> {
-        let VisualIo { src, dst, time, inputs, .. } = *io;
+        let VisualIo { src, dst, time, inputs, pictures, .. } = *io;
         let fx = io.fx()?;
         let ty = fx.ty()?;
         let compiled = cx.assets.compiled(cx.gpu, &ty)?;
@@ -81,6 +111,20 @@ impl Visual for IsfVisual {
                     None => cx.gpu.blank.view.clone(),
                 };
                 (name.clone(), view)
+            })
+            .collect();
+        // The pictures picked for the file's image inputs: an image file, or what a layer,
+        // a group or the composition last drew. Anything missing reads transparent.
+        let linked: Vec<(&str, wgpu::TextureView)> = ty
+            .def
+            .extra_images()
+            .filter_map(|input| {
+                let view = match fx.links.get(&input.name)? {
+                    Link::File { path } => cx.assets.imported_view(cx.gpu, path),
+                    Link::Router { input } => cx.routes.get(input)?.view.clone(),
+                    Link::Pool { .. } => return None,
+                };
+                Some((input.name.as_str(), view))
             })
             .collect();
         let (w, h) = dst.map_or((src.width, src.height), |d| (d.width, d.height));
@@ -105,6 +149,9 @@ impl Visual for IsfVisual {
             if !v.is_empty() {
                 values.set(&input.name, &v);
             }
+        }
+        if let Some(progress) = io.progress {
+            values.set(openvj_core::gl_transition::PROGRESS, &[progress.clamp(0.0, 1.0)]);
         }
         let bands = inputs.bands;
         let sig = &inputs.band_signals;
@@ -191,11 +238,25 @@ impl Visual for IsfVisual {
                         cx.shadertoy_audio.clone()
                     } else if name == isf::BLANK {
                         cx.gpu.blank.view.clone()
+                    } else if let Some(fft) = ty.def.inputs.iter().find_map(|i| match i.ty {
+                        openvj_core::isf::InputType::Audio { fft } if i.name == *name => Some(fft),
+                        _ => None,
+                    }) {
+                        if fft { cx.isf_audio.fft_view.clone() } else { cx.isf_audio.wave_view.clone() }
+                    } else if let Some((_, t)) = pictures.iter().find(|(n, _)| n == name) {
+                        t.view.clone()
                     } else if let Some((_, v)) = imported.iter().find(|(n, _)| n == name) {
                         v.clone()
-                    } else {
-                        let buf = state.buffers.get(name)?;
+                    } else if let Some(buf) = state.buffers.get(name) {
                         buf.pair[buf.latest].view.clone()
+                    } else if ty.def.extra_images().any(|i| &i.name == name) {
+                        // An image input nobody handed a picture for: the one the VJ picked.
+                        linked
+                            .iter()
+                            .find(|(n, _)| n == name)
+                            .map_or_else(|| cx.gpu.blank.view.clone(), |(_, v)| v.clone())
+                    } else {
+                        return None;
                     };
                     Some((*binding, view))
                 })
@@ -249,6 +310,17 @@ impl Engine {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SPECTRUM_BINS * 4), rows_per_image: None },
             wgpu::Extent3d { width: SPECTRUM_BINS, height: 1, depth_or_array_layers: 1 },
         );
+        // ISF `audioFFT` and `audio` inputs: the spectrum (with release, like an analyser)
+        // and the waveform, grey so every channel reads the value.
+        for (texture, channel) in [(&self.isf_audio.fft, 1), (&self.isf_audio.wave, 3)] {
+            let grey: Vec<[u8; 4]> = texels.iter().map(|t| [t[channel], t[channel], t[channel], 255]).collect();
+            self.gpu.queue.write_texture(
+                texture.as_image_copy(),
+                grey.as_flattened(),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SPECTRUM_BINS * 4), rows_per_image: None },
+                wgpu::Extent3d { width: SPECTRUM_BINS, height: 1, depth_or_array_layers: 1 },
+            );
+        }
         let (sw, sh) = isf::SHADERTOY_AUDIO_SIZE;
         let st = shadertoy_audio_texels(bins.unwrap_or_default());
         self.gpu.queue.write_texture(

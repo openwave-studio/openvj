@@ -43,6 +43,8 @@ pub struct EffectDef {
     pub imported: Vec<(String, String)>,
     /// The GLSL after the header.
     pub glsl: String,
+    /// The vertex shader from the `.vs` file beside the file, when there is one.
+    pub vertex: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +96,11 @@ pub enum InputType {
         default: [f32; 2],
     },
     Image,
+    /// The incoming sound as a picture one row high (ISF `audio` and `audioFFT`): the
+    /// waveform, or with `fft` the spectrum. Not a control.
+    Audio {
+        fft: bool,
+    },
 }
 
 /// One render pass. An effect without `PASSES` has one implicit pass writing the output.
@@ -126,7 +133,7 @@ impl InputDef {
     /// Number of 0..1 channels this input exposes.
     pub fn channel_count(&self) -> usize {
         match self.ty {
-            InputType::Image => 0,
+            InputType::Image | InputType::Audio { .. } => 0,
             InputType::Point2D { .. } => 2,
             InputType::Color { .. } => 4,
             _ => 1,
@@ -145,7 +152,7 @@ impl InputDef {
             InputType::Event => vec![0.0],
             InputType::Color { default } => default.to_vec(),
             InputType::Point2D { min, max, default } => (0..2).map(|i| unlerp(min[i], max[i], default[i])).collect(),
-            InputType::Image => vec![],
+            InputType::Image | InputType::Audio { .. } => vec![],
         }
     }
 
@@ -166,7 +173,7 @@ impl InputDef {
             InputType::Bool { .. } | InputType::Event => (r >= 0.5) as u8 as f32,
             InputType::Color { .. } => r.clamp(0.0, 1.0),
             InputType::Point2D { min, max, .. } => unlerp(min[component], max[component], r),
-            InputType::Image => 0.0,
+            InputType::Image | InputType::Audio { .. } => 0.0,
         }
     }
 
@@ -191,7 +198,7 @@ impl InputDef {
             InputType::Bool { .. } | InputType::Event => (v >= 0.5) as u8 as f32,
             InputType::Color { .. } => v,
             InputType::Point2D { min, max, .. } => min[component] + (max[component] - min[component]) * v,
-            InputType::Image => 0.0,
+            InputType::Image | InputType::Audio { .. } => 0.0,
         }
     }
 
@@ -255,6 +262,9 @@ impl EffectDef {
             }
             // Shadertoy code copied as is: a generator with no inputs.
             None if crate::shadertoy::uses_word(source, "mainImage") => ("{}", source),
+            None if crate::gl_transition::is_gl_transition(source) => {
+                return crate::gl_transition::parse(source, fallback_id);
+            }
             None => return Err("missing the ISF header (a /* { … } */ comment at the top)".into()),
         };
         let json: Value = serde_json::from_str(header).map_err(|e| format!("ISF header: {e}"))?;
@@ -290,6 +300,7 @@ impl EffectDef {
             source: ovj.and_then(|o| o.get("SOURCE")).and_then(Value::as_str).unwrap_or_default().to_owned(),
             imported: parse_imported(obj.get("IMPORTED")),
             glsl: glsl.to_owned(),
+            vertex: None,
         })
     }
 
@@ -318,9 +329,19 @@ impl EffectDef {
         out
     }
 
-    /// Image inputs other than `inputImage` (not supported yet).
+    /// Image inputs other than `inputImage`: pictures the caller hands in by name.
     pub fn extra_images(&self) -> impl Iterator<Item = &InputDef> {
         self.inputs.iter().filter(|i| i.ty == InputType::Image && i.name != "inputImage")
+    }
+
+    /// A transition between two pictures (the ISF convention): image inputs `startImage`
+    /// and `endImage`, and a float `progress` that runs from 0 to 1.
+    pub fn is_transition(&self) -> bool {
+        use crate::gl_transition::{END_IMAGE, PROGRESS, START_IMAGE};
+        let image = |name: &str| self.inputs.iter().any(|i| i.name == name && i.ty == InputType::Image);
+        image(START_IMAGE)
+            && image(END_IMAGE)
+            && self.inputs.iter().any(|i| i.name == PROGRESS && matches!(i.ty, InputType::Float { .. }))
     }
 }
 
@@ -385,6 +406,8 @@ fn parse_input(v: &Value) -> Result<InputDef, String> {
             InputType::Point2D { min, max, default: vec_n::<2>(v.get("DEFAULT")).unwrap_or([0.5, 0.5]) }
         }
         "image" => InputType::Image,
+        "audio" => InputType::Audio { fft: false },
+        "audioFFT" => InputType::Audio { fft: true },
         other => return Err(format!("{name}: input type \"{other}\" isn't supported")),
     };
     Ok(InputDef {

@@ -146,7 +146,7 @@ impl Engine {
                     });
                     rp.set_pipeline(&fx.pipeline);
                     rp.set_bind_group(0, &bind_group, &[]);
-                    rp.draw(0..3, 0..1);
+                    rp.draw(0..if fx.quad { isf::QUAD_VERTICES } else { 3 }, 0..1);
                 }
             }
         }

@@ -4,24 +4,24 @@
 
 import { Theme } from "theme.slint";
 import { BlendPicker } from "controls.slint";
-
-export struct LinkRow {
-    // The setting's name in the generator's links.
-    key: string,
-    label: string,
-    choices: [string],
-    current: int,
-}
+import { LinkRow } from "state.slint";
+export { LinkRow }
 
 export global ClipLinks {
     in property <[LinkRow]> rows;
     // The setting and the index of the choice picked.
     callback picked(string, int);
+    // The same for an image input of an effect in a chain: its scope, its place in the
+    // chain, the input's name and the index of the choice.
+    callback effect-picked(int, int, string, int);
 }
 
 export component LinkRows inherits VerticalLayout {
+    in property <[LinkRow]> rows: ClipLinks.rows;
+    callback picked(string, int);
+    picked(key, i) => { ClipLinks.picked(key, i); }
     spacing: 2px;
-    for row in ClipLinks.rows: HorizontalLayout {
+    for row in root.rows: HorizontalLayout {
         spacing: 6px;
         height: 22px;
         Text {
@@ -35,7 +35,7 @@ export component LinkRows inherits VerticalLayout {
             height: 22px;
             modes: row.choices;
             current: row.current;
-            picked(i) => { ClipLinks.picked(row.key, i); }
+            picked(i) => { root.picked(row.key, i); }
         }
     }
 }

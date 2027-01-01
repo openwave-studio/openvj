@@ -17,9 +17,18 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 - The Composition tab shows Kick and Onset lamps and the detected key with its Camelot code.
 - ISF shaders can read the new values (`AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY`, `AUDIO_CHROMA0`–`2`), and Ghost Arcade's `audioSpectralCentroid` now reads the measured brightness.
 
+### Transitions
+
+- **Shader transitions** between clips: the Clip tab's Transition picker now lists 560 of them after Layer, Cut, Crossfade and Fade out, then in, with 24 picks first and a search box. Wipes, pushes, cube turns, page curls, zooms, ripples, glitches and many more, from the [gl-transitions](https://gl-transitions.com) collection (495) and the Vidvox pack (65).
+- A transition's settings (direction, colours, counts) show under Length, are saved with the clip and can be mapped to audio or tempo.
+- Add your own: a gl-transitions `.glsl` file, or an ISF file with `startImage`, `endImage` and `progress` inputs, in an effects folder shows up in the picker, with hot reload.
+- A clip whose transition file is missing comes in with a crossfade of the same length.
+
 ### Effects
 
-- Two more bundled shader packs: **Vidvox** (196 ISF effects and generators from the collection VDMX ships, such as ASCII Art, Bad TV, VHS Glitch, halftones, Slit Scan and CRT masks) and **Gnomalab** (18 glitch effects: pixel sorting, datamosh, pixel melt, XOR corruption). They show up in Discover as not reviewed.
+- **Picture inputs on effects**: an ISF effect that takes a second picture (a mask, a displacement or flow map, a colour lookup) shows a picker for it on its card: None, an image file, or the picture of any layer, group or the composition. That brings in the rest of the Gnomalab pack (flow map, masked pixel sort, slit-scan) and Vidvox's Layer Mask, Displace, Color Relookup, Trail Mask, Light Leak and more.
+- ISF files can come with a **vertex shader** (a `.vs` file beside the `.fs`) and can read the sound through ISF's own `audio` and `audioFFT` inputs. That brings in 45 more Vidvox shaders: Soft Blur, Fast Blur, Bloom, Glow, Gloom, Edges, Neon, Sketch, Emboss, Sharpen, Unsharp Mask, Lens Flare, 3d Rotate, Thermal Camera, Life, FFT Spectrogram, Radial Spectrogram, Waveform Displace and more.
+- Two more bundled shader packs: **Vidvox** (254 ISF effects and generators from the collection VDMX ships, such as ASCII Art, Bad TV, VHS Glitch, halftones, Slit Scan and CRT masks) and **Gnomalab** (24 glitch effects: pixel sorting, datamosh, pixel melt, XOR corruption). They show up in Discover as not reviewed.
 - Copy and paste effects and their settings: a **⋯** menu on every effect card (Copy, Paste after, Paste settings, Duplicate, Reset to defaults) and on each chain (Copy chain, Paste), plus Cmd+C, Cmd+V and Cmd+D on a selected card. A clip's Transform can be copied onto another clip's.
 - **Effect presets** and **chain presets**, saved as `.ovjfx` files in `~/Documents/openVJ/Presets/Effects`.
 - **X-Ray**: follows a face in a camera, Syphon, video or image clip and draws a glowing skull, brain, muscles, eyes and head outline over it, flashing and swelling with the beat. Face tracking is built in and runs on your computer only. After X-Ray Mirror by Hashem Al-Ghaili.
