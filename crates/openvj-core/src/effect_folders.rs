@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::effect::{EffectError, EffectLibrary, EffectType, is_builtin, set_library};
+use crate::gl_transition::{END_IMAGE, START_IMAGE};
 use crate::isf::EffectDef;
 
 /// Checks that an effect's GLSL compiles (openvj-render provides one using naga).
@@ -115,7 +116,7 @@ impl Scanner {
         let mut listed: Vec<(PathBuf, Stamp)> = Vec::new();
         for dir in &self.dirs {
             let mut found = Vec::new();
-            find_fs(dir, &mut found, 0);
+            find_fs(dir, &mut found, 0, &self.files);
             found.sort_by(|a, b| a.0.cmp(&b.0));
             listed.extend(found);
         }
@@ -177,7 +178,10 @@ fn clash(path: &Path, t: &EffectType, other: &str) -> EffectError {
 }
 
 /// Collects `.fs` files (and Shadertoy and gl-transitions `.glsl` files) under `dir`, skipping hidden entries.
-fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
+///
+/// A `.glsl` file has to be read to tell what it is. `known` holds the files of the last
+/// scan, so an unchanged one isn't read again every second.
+fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize, known: &HashMap<PathBuf, (Stamp, Loaded)>) {
     if depth > 8 {
         return;
     }
@@ -189,13 +193,21 @@ fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize) {
         }
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
-            find_fs(&path, out, depth + 1);
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs")) || is_shader_glsl(&path) {
-            let vs = std::fs::metadata(path.with_extension("vs"))
-                .ok()
-                .filter(|m| m.is_file())
-                .map(|m| (m.modified().ok(), m.len()));
-            out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), vs }));
+            find_fs(&path, out, depth + 1, known);
+            continue;
+        }
+        let is_fs = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs"));
+        let is_glsl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glsl"));
+        if !is_fs && !is_glsl {
+            continue;
+        }
+        let vs = std::fs::metadata(path.with_extension("vs"))
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| (m.modified().ok(), m.len()));
+        let stamp = Stamp { modified: meta.modified().ok(), len: meta.len(), vs };
+        if is_fs || known.get(&path).is_some_and(|(old, _)| *old == stamp) || is_shader_glsl(&path) {
+            out.push((path, stamp));
         }
     }
 }
@@ -229,6 +241,12 @@ fn load(path: &Path, stamp: Stamp, check: Check) -> Loaded {
             Ok(vs) => def.vertex = Some(vs),
             Err(e) => return error(name, format!("can't read its .vs file: {e}")),
         }
+    }
+    // A transition is handed its start and end pictures, and has no card to pick another on.
+    if def.is_transition()
+        && let Some(img) = def.extra_images().find(|i| ![START_IMAGE, END_IMAGE].contains(&i.name.as_str()))
+    {
+        return error(name, format!("image input \"{}\" isn't supported yet", img.name));
     }
     if let Err(e) = check(&def) {
         return error(name, e);

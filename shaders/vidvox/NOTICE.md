@@ -7,7 +7,7 @@ runtime as data files.
 
 Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 
-## Included (321 files)
+## Included (319 files)
 
 | File | Credit |
 | --- | --- |
@@ -92,7 +92,6 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Directional.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/Directional.glsl |
 | Dirty Lens.fs | Inigo Quilez ported by @colin_movecraft and VIDVOX |
 | Displace.fs | by @colin_movecraft |
-| Displacement.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/displacement.glsl |
 | Dither-Bayer.fs | Hugh Kennedy, adapted by David Lublin |
 | Doodler Overlay.fs | VIDVOX |
 | Doodler.fs | VIDVOX |
@@ -171,7 +170,6 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Linear Gradient.fs | by Carter Rosenberg |
 | Lines.fs | by VIDVOX |
 | Long Exposure.fs | VIDVOX |
-| Luma Transition.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/luma.glsl |
 | Luminance Melt.fs | Automatically converted from https://www.github.com/gl-transitions/gl-transitions/tree/master/luminance_melt.glsl |
 | Luminance Posterize.fs | by zoidberg |
 | Maximum Component.fs | by zoidberg |
@@ -333,10 +331,12 @@ Imported with `scripts/import-isf-packs.py`. Files are unchanged.
 | Zoom.fs | by VIDVOX |
 | Zooming Feedback.fs | Vidvox |
 
-## Left out: don't load in openVJ yet (6 files)
+## Left out: don't load in openVJ yet (8 files)
 
 - `Audio Waveform Shape.fs`: error: Function [9] 'shapeForType' is invalid
+- `Displacement.fs`: image input "displacementMap" isn't supported yet
 - `Line Group.fs`: error: Function [4] 'nearestNodeIndex' is invalid
+- `Luma Transition.fs`: image input "luma" isn't supported yet
 - `Pixelize.fs`: error: Handle 0 of naga::ir::LocalVariable is either not present, or inaccessible yet
 - `Shape Morph Feedback Mask.fs`: error: Function [9] 'shapeForType' is invalid
 - `Shape Morph Wrap.fs`: error: Function [12] 'shapeForType' is invalid

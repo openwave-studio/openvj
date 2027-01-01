@@ -44,15 +44,27 @@ Creative Commons tracks the kick model was trained on are credited in
 [crates/openvj-audio/KICK_MODEL.md](crates/openvj-audio/KICK_MODEL.md). The key profiles are
 those of Faraldo et al. (2016), derived from annotated electronic music.
 
+## GL Transitions
+
+The 495 transitions in [shaders/gl-transitions](shaders/gl-transitions) come from
+[gl-transitions](https://github.com/gl-transitions/gl-transitions), © 2017-present gl-transitions
+contributors, under the MIT licence. Each file names its author in its header. Two files carry
+their own licence and notice in their header: `InvertedPageCurl.glsl` (BSD 3 Clause,
+© 2010 Hewlett-Packard Development Company, L.P.) and, left out because it doesn't load yet,
+`StereoViewer.glsl` (BSD 2 Clause, © 2016 Theodore K Schundler). The folder holds the licence and
+a NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. openVJ loads them
+at runtime as data files and doesn't change them.
+
 ## Vidvox and Gnomalab ISF shaders
 
-The 321 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
+The 319 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
 [ISF-Files](https://github.com/Vidvox/ISF-Files) collection, © Vidvox and the ISF contributors.
 The 24 effects in [shaders/gnomalab](shaders/gnomalab) come from the
 [VDMX ISF Effects Suite](https://github.com/Gnomalab/VDMX-ISF-Effects-Suite), © 2026 Juan José
 Fernández Rivero (Gnomalab). Both are under the MIT licence. Each folder holds its licence and a
 NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. openVJ loads them at
-runtime as data files and doesn't change them.
+runtime as data files and doesn't change them. 65 of the Vidvox files are transitions, several
+of them ISF ports of gl-transitions.
 
 ## Analogue looks from vhs-productions
 

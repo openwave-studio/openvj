@@ -17,6 +17,13 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 - The Composition tab shows Kick and Onset lamps and the detected key with its Camelot code.
 - ISF shaders can read the new values (`AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY`, `AUDIO_CHROMA0`–`2`), and Ghost Arcade's `audioSpectralCentroid` now reads the measured brightness.
 
+### Transitions
+
+- **Shader transitions** between clips: the Clip tab's Transition picker now lists 560 of them after Layer, Cut, Crossfade and Fade out, then in, with 24 picks first and a search box. Wipes, pushes, cube turns, page curls, zooms, ripples, glitches and many more, from the [gl-transitions](https://gl-transitions.com) collection (495) and the Vidvox pack (65).
+- A transition's settings (direction, colours, counts) show under Length, are saved with the clip and can be mapped to audio or tempo.
+- Add your own: a gl-transitions `.glsl` file, or an ISF file with `startImage`, `endImage` and `progress` inputs, in an effects folder shows up in the picker, with hot reload.
+- A clip whose transition file is missing comes in with a crossfade of the same length.
+
 ### Effects
 
 - **Picture inputs on effects**: an ISF effect that takes a second picture (a mask, a displacement or flow map, a colour lookup) shows a picker for it on its card: None, an image file, or the picture of any layer, group or the composition. That brings in the rest of the Gnomalab pack (flow map, masked pixel sort, slit-scan) and Vidvox's Layer Mask, Displace, Color Relookup, Trail Mask, Light Leak and more.
