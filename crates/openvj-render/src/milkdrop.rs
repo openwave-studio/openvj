@@ -158,7 +158,7 @@ impl Visual for MilkVisual {
         let clip = io.clip()?;
         let ClipSource::Milkdrop { preset } = &clip.source else { return None };
         let found = resolve(preset)?;
-        let (size, now, frame_no, rate) = (cx.size, cx.now, cx.frame_no, cx.pcm_rate);
+        let (size, now, frame_no, rate) = (clip.resolution.of(cx.size), cx.now, cx.frame_no, cx.pcm_rate);
         // A clip that just left the screen keeps its full-size engine for a moment, so its
         // thumbnail doesn't restart the preset.
         let full = io.full || self.engine.as_ref().is_some_and(|m| m.full && now - m.last_full < FULL_HOLD_SECS);

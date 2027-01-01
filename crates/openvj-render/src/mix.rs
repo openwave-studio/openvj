@@ -15,6 +15,33 @@ impl Engine {
         target: &Target,
         slot: u64,
     ) {
+        // A generator at a lower Resolution is drawn into a smaller picture and scaled up.
+        // MilkDrop sizes its own engine; thumbnails are small already.
+        let small = clip.resolution.of((target.width, target.height));
+        let scaled = slot != 2
+            && clip.source.is_generator()
+            && !matches!(clip.source, ClipSource::Milkdrop { .. })
+            && small != (target.width, target.height);
+        if scaled {
+            let picture = self.pool.lease(&self.gpu.device, small.0, small.1, target.format);
+            self.source_passes(passes, clip, time, inputs, &picture, slot);
+            passes.push(Self::blend_pass(target, &picture, &picture, MODE_MIX, 1.0));
+            self.pool.release(&picture);
+        } else {
+            self.source_passes(passes, clip, time, inputs, target, slot);
+        }
+    }
+
+    /// Draws a clip's source into `target`, at `target`'s size.
+    fn source_passes(
+        &mut self,
+        passes: &mut Vec<Pass>,
+        clip: &Clip,
+        time: f64,
+        inputs: &ModInputs,
+        target: &Target,
+        slot: u64,
+    ) {
         use visual::{Key, What};
         let (what, key, hdr_only) = match &clip.source {
             // ISF pipelines draw in HDR. Shapes draws into either format.
