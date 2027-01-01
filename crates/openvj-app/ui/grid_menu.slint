@@ -25,10 +25,13 @@ export global GridMenu {
     in property <bool> can-down;
     in property <bool> can-remove;
     in property <int> color;
+    // The layer or group is sent as its own Syphon output; whether this build can send.
+    in property <bool> syphon;
+    in property <bool> syphon-available;
 
     callback opened(string, int, int);
     // Actions: clip "cut" "copy" "paste" "remove" "show"; layer "duplicate" "up" "down"
-    // "new-above" "clear-clips" "remove"; group "ungroup"; column "insert" "clear"
+    // "new-above" "clear-clips" "remove" "syphon"; group "ungroup" "syphon"; column "insert" "clear"
     // "remove"; deck "duplicate" "remove".
     callback action(string, int, int, string);
     callback renamed(string /* kind */, int, string);
@@ -138,6 +141,11 @@ export component GridMenuPanel inherits Panel {
         if GridMenu.kind == "layer": Item {
             text: "New layer above";
             clicked => { GridMenu.act("new-above"); }
+        }
+        if GridMenu.kind == "layer" || GridMenu.kind == "group": Item {
+            text: GridMenu.syphon ? "Stop sending to Syphon" : "Send to Syphon";
+            enabled: GridMenu.syphon-available || GridMenu.syphon;
+            clicked => { GridMenu.act("syphon"); }
         }
         if GridMenu.kind == "layer": Line { }
         if GridMenu.kind == "layer": Item {

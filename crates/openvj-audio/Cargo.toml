@@ -15,4 +15,6 @@ output = ["dep:cpal"]
 [dependencies]
 anyhow.workspace = true
 rustfft = "6.4"
+serde.workspace = true
+serde_json.workspace = true
 cpal = { version = "0.18", optional = true }

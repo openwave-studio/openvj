@@ -456,12 +456,53 @@ export component PropertiesPanel inherits Rectangle {
                             labels: true;
                             bar-height: 34px;
                         }
-                        Text {
-                            text: root.audio-status;
-                            color: Theme.text-faint;
-                            font-size: 10px;
-                            wrap: word-wrap;
-                            vertical-alignment: center;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.audio-status;
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            // Kick and onset lamps and the detected key.
+                        HorizontalLayout {
+                            spacing: 6px;
+                            height: 16px;
+                            alignment: start;
+                            for lamp in [{ name: "Kick", v: AudioLevels.kick }, { name: "Onset", v: AudioLevels.onset }]: HorizontalLayout {
+                                spacing: 4px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: Theme.audio.with-alpha(0.15 + 0.85 * clamp(lamp.v, 0, 1));
+                                    }
+                                }
+                                Text {
+                                    text: lamp.name;
+                                    color: Theme.text-dim;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle { width: 6px; }
+                            Text {
+                                text: "Key";
+                                color: Theme.text-dim;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: AudioLevels.key == "" ? "–" : AudioLevels.key;
+                                color: AudioLevels.key == "" ? Theme.text-faint : Theme.audio;
+                                font-size: 10px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
                         }
                     }
                 }
