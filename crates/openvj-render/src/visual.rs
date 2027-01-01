@@ -10,10 +10,14 @@
 //! as data, which is what lets the engine move to another thread and a new kind be added
 //! without touching the mixer: write the Visual and add a line to [`make`].
 
+use std::collections::HashMap;
+
+use openvj_core::shapes::SHAPES_ID;
 use openvj_core::xray::{HeadFit, XRAY_ID};
-use openvj_core::{Effect, ModInputs};
+use openvj_core::{Effect, ModInputs, RouterInput};
 
 use crate::pool::Pool;
+use crate::shapes::PoolStrip;
 use crate::{Assets, Gpu, Pass, Target};
 
 pub(crate) trait Visual: Send {
@@ -50,9 +54,21 @@ pub(crate) struct FrameCx<'a> {
     /// This frame's audio as textures (see [`crate::Engine::set_spectrum`]).
     pub spectrum: &'a wgpu::TextureView,
     pub shadertoy_audio: &'a wgpu::TextureView,
+    /// Pictures of layers, groups and the composition that a visual may read (see
+    /// [`crate::Engine::keep_routes`]).
+    pub routes: &'a HashMap<RouterInput, Target>,
+    /// The composition's colour pools as textures, and which one is active.
+    pub strips: &'a [PoolStrip],
+    pub active_pool: usize,
 }
 
 /// A new instance of the kind of visual `fx` names.
 pub(crate) fn make(fx: &Effect) -> Box<dyn Visual> {
-    if fx.kind == XRAY_ID { Box::new(crate::xray::XrayVisual) } else { Box::<crate::effects::IsfVisual>::default() }
+    if fx.kind == XRAY_ID {
+        Box::new(crate::xray::XrayVisual)
+    } else if fx.kind == SHAPES_ID {
+        Box::new(crate::shapes::ShapesVisual)
+    } else {
+        Box::<crate::effects::IsfVisual>::default()
+    }
 }

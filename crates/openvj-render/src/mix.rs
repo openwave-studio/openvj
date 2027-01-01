@@ -118,15 +118,11 @@ impl Engine {
             passes.push(self.clip_pass(clip, time, inputs, target));
             return;
         };
-        if generator.kind == openvj_core::shapes::SHAPES_ID {
-            self.shapes_passes(passes, generator, inputs, target);
-            return;
-        }
         let key = generator.uid ^ (slot << 56);
         let blank = self.gpu.blank.clone();
         // ISF pipelines draw in HDR; LDR targets (preview, thumbnails) get a same-size HDR
-        // stand-in and a copy.
-        let dst = if target.format == HDR {
+        // stand-in and a copy. Shapes draws into either.
+        let dst = if target.format == HDR || generator.kind == openvj_core::shapes::SHAPES_ID {
             target.clone()
         } else {
             self.pool.lease(&self.gpu.device, target.width, target.height, HDR)
@@ -216,6 +212,9 @@ impl Engine {
             passes,
             spectrum: &self.spectrum_view,
             shadertoy_audio: &self.shadertoy_audio_view,
+            routes: &self.routes,
+            strips: &self.pool_strips,
+            active_pool: self.active_pool,
         };
         visual.record(&mut cx, &visual::VisualIo { src, dst, fx, time, inputs, head: self.head_now })
     }
