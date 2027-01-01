@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Imports MIT-licensed ISF packs into shaders/<pack>/.
+
+Packs (see PACKS below):
+  - vidvox: the ISF collection VDMX ships (https://github.com/Vidvox/ISF-Files)
+  - gnomalab: Gnomalab's VDMX ISF Effects Suite (https://github.com/Gnomalab/VDMX-ISF-Effects-Suite)
+
+Each pack gets its own folder, which is the pack's name in openVJ's library, with the
+upstream LICENSE and a NOTICE.md. Files are copied unchanged.
+
+The script:
+  1. fetches each pack's pinned commit (or uses --src <pack>=<checkout>),
+  2. copies the .fs files, and the pictures they import, into one flat folder per pack,
+  3. drops the files openVJ can't load yet (checked with the check_isf example over the
+     whole shaders/ folder, so an id already used by another bundled pack also drops out),
+  4. writes LICENSE and NOTICE.md.
+
+Run from the repo root:  python3 scripts/import-isf-packs.py [--only <pack>] [--src <pack>=<dir>]
+"""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PACKS = {
+    "vidvox": {
+        "title": "Vidvox ISF files",
+        "repo": "https://github.com/Vidvox/ISF-Files.git",
+        "url": "https://github.com/Vidvox/ISF-Files",
+        "commit": "395072d48b3ce7351ccb20a5fda54470591324df",
+        "folder": "ISF",
+        "holder": "© Vidvox and the ISF contributors",
+        "credit": "Vidvox",
+    },
+    "gnomalab": {
+        "title": "Gnomalab VDMX ISF Effects Suite",
+        "repo": "https://github.com/Gnomalab/VDMX-ISF-Effects-Suite.git",
+        "url": "https://github.com/Gnomalab/VDMX-ISF-Effects-Suite",
+        "commit": "518a412f988a64c2a720123f439fe975abd7a6ce",
+        "folder": "ISF",
+        "holder": "© 2026 Juan José Fernández Rivero (Gnomalab)",
+        "credit": "Gnomalab",
+    },
+}
+
+SHADERS = Path("shaders")
+
+
+def header(src: str) -> dict:
+    m = re.search(r"/\*\s*(\{.*?\})\s*\*/", src, re.S)
+    if not m:
+        return {}
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return {}
+
+
+def fetch(pack: dict, tmp: Path, name: str) -> Path:
+    src = tmp / name
+    subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", pack["repo"], str(src)], check=True)
+    subprocess.run(["git", "-C", str(src), "checkout", "--quiet", pack["commit"]], check=True)
+    return src
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", choices=sorted(PACKS), action="append", help="import just this pack")
+    ap.add_argument("--src", action="append", default=[], metavar="PACK=DIR", help="an existing checkout of a pack")
+    args = ap.parse_args()
+    checkouts = dict(s.split("=", 1) for s in args.src)
+    names = args.only or sorted(PACKS)
+    tmp = Path(tempfile.mkdtemp(prefix="isf-packs-"))
+
+    kept = {}  # pack -> {out path: header}
+    sources = {}  # pack -> (checkout, commit)
+    for name in names:
+        pack = PACKS[name]
+        src = Path(checkouts[name]) if name in checkouts else fetch(pack, tmp, name)
+        commit = subprocess.run(
+            ["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip() or "unknown"
+        sources[name] = (src, commit)
+        out = SHADERS / name
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        kept[name] = {}
+        for path in sorted((src / pack["folder"]).rglob("*.fs")):
+            dest = out / path.name
+            if dest.exists():
+                continue
+            data = path.read_bytes()
+            dest.write_bytes(data)
+            kept[name][dest] = header(data.decode("utf-8", "replace"))
+            # Pictures the file imports (`IMPORTED`), which sit next to it.
+            imported = kept[name][dest].get("IMPORTED") or {}
+            entries = imported.values() if isinstance(imported, dict) else imported
+            for entry in entries:
+                image = path.parent / str(entry.get("PATH", ""))
+                if image.is_file():
+                    shutil.copy(image, out / image.name)
+            # A vertex shader beside the file makes openVJ say why it can't load it.
+            vs = path.with_suffix(".vs")
+            if vs.exists():
+                shutil.copy(vs, out / vs.name)
+
+    # Drop what openVJ can't load, checking every bundled pack together.
+    check = subprocess.run(
+        ["cargo", "run", "--quiet", "-p", "openvj-render", "--example", "check_isf", "--", str(SHADERS)],
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode not in (0, 1):
+        sys.stderr.write(check.stderr)
+        return 1
+    broken = {name: [] for name in names}
+    for line in check.stdout.splitlines():
+        if not line.startswith("ERROR\t"):
+            continue
+        _, p, msg = line.split("\t", 2)
+        p = Path(p)
+        for name in names:
+            if p in kept[name]:
+                p.unlink(missing_ok=True)
+                del kept[name][p]
+                broken[name].append((p.name, msg))
+
+    for name in names:
+        pack = PACKS[name]
+        src, commit = sources[name]
+        out = SHADERS / name
+        for vs in out.glob("*.vs"):
+            vs.unlink()
+        shutil.copy(src / "LICENSE", out / "LICENSE")
+        lines = [
+            f"# {pack['title']}",
+            "",
+            f"These shaders come from [{pack['title']}]({pack['url']})",
+            f"(commit `{commit}`), {pack['holder']}.",
+            "They are under the MIT licence (see LICENSE in this folder). openVJ loads them at",
+            "runtime as data files.",
+            "",
+            "Imported with `scripts/import-isf-packs.py`. Files are unchanged.",
+            "",
+            f"## Included ({len(kept[name])} files)",
+            "",
+            "| File | Credit |",
+            "| --- | --- |",
+        ]
+        for p in sorted(kept[name], key=lambda p: p.name.lower()):
+            credit = str(kept[name][p].get("CREDIT", "")).replace("|", "/").strip() or pack["credit"]
+            lines.append(f"| {p.name} | {credit} |")
+        lines += ["", f"## Left out: don't load in openVJ yet ({len(broken[name])} files)", ""]
+        lines += [f"- `{p}`: {m}" for p, m in sorted(broken[name])]
+        (out / "NOTICE.md").write_text("\n".join(lines) + "\n")
+        print(f"{name}: {len(kept[name])} shaders in {out}, {len(broken[name])} left out")
+
+    shutil.rmtree(tmp, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
