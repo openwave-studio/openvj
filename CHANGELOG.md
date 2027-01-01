@@ -17,6 +17,13 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 - The Composition tab shows Kick and Onset lamps and the detected key with its Camelot code.
 - ISF shaders can read the new values (`AUDIO_BANDS_LO`, `AUDIO_BANDS_HI`, `AUDIO_EVENTS`, `AUDIO_SHAPE`, `AUDIO_KEY`, `AUDIO_CHROMA0`–`2`), and Ghost Arcade's `audioSpectralCentroid` now reads the measured brightness.
 
+### Fosfora
+
+- openVJ now reads **fosfora effect files** (`.pfx` with their WGSL shaders) as they are: the format of [fosfora](https://github.com/kevinraymond/fosfora) by Kevin Raymond, an audio-reactive visual engine. A file's settings map like any parameter, and its passes, feedback, bloom and tone mapping run as its author wrote them, fed by openVJ's audio analysis and tempo clock.
+- A new bundled pack, **Fosfora**: 22 generators (Aurora, Tunnel, Storm, Chromatica, Lumen's glowing lights, the Sumi ink fluid, Protea's growing cells, Frost, Shards, Strata's sound landscape, the Beam oscilloscope, seven beat-locked overlays that keep their transparency, and more) and 3 effects that read the layer under them (Fluvid, a fluid stirred by motion in the picture; Limn, a living outline; Intarsia). Seven start in My library, the rest are in Discover.
+- Drop your own `.pfx` files into an effects folder, in fosfora's layout or with the shaders next to them; saving a shader reloads the piece.
+- fosfora's 33 particle pieces need GPU particles, which come next; such a file is listed with the effect errors until then.
+
 ### Transitions
 
 - **Shader transitions** between clips: the Clip tab's Transition picker now lists 560 of them after Layer, Cut, Crossfade and Fade out, then in, with 24 picks first and a search box. Wipes, pushes, cube turns, page curls, zooms, ripples, glitches and many more, from the [gl-transitions](https://gl-transitions.com) collection (495) and the Vidvox pack (65).

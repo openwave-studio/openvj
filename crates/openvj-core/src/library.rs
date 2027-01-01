@@ -53,7 +53,7 @@ pub const STARTER_GENERATORS: usize = 30;
 /// The bundled pack whose effects, and one generator per category, start in My library.
 const STARTER_PACK: &str = "Ghost Arcade";
 
-/// Items of the other bundled packs (Vidvox, Gnomalab) that start in My library. The rest of
+/// Items of the other bundled packs (Vidvox, Gnomalab, Fosfora) that start in My library. The rest of
 /// those packs waits in Discover, so a fresh install isn't flooded.
 const STARTER_PICKS: &[&str] = &[
     "isf:ASCII Art",
@@ -71,6 +71,13 @@ const STARTER_PICKS: &[&str] = &[
     "isf:Gn Pixel Melt",
     "isf:Gn Vandalizer",
     "isf:Gn Vasulkas FX",
+    "isf:pfx-aurora",
+    "isf:pfx-chromatica",
+    "isf:pfx-fluvid",
+    "isf:pfx-lumen",
+    "isf:pfx-storm",
+    "isf:pfx-sumi",
+    "isf:pfx-tunnel",
 ];
 
 /// Transitions listed first in the Clip tab's Transition picker (effect ids). The rest of the
@@ -649,8 +656,13 @@ fn isf_pack(def: &EffectDef, path: Option<&Path>) -> String {
     if def.source.contains("shadertoy.com") {
         return SHADERTOY_PACK.to_owned();
     }
-    let folder = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-    folder.map(|f| title_case(&f)).unwrap_or_default()
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let mut folder = path.parent();
+    // A fosfora checkout keeps its files in `effects/`: name the pack after the folder above.
+    if def.fosfora.is_some() && folder.and_then(name).is_some_and(|n| n.eq_ignore_ascii_case("effects")) {
+        folder = folder.and_then(Path::parent);
+    }
+    folder.and_then(name).map(|f| title_case(&f)).unwrap_or_default()
 }
 
 /// `ghost-arcade` / `ghost_arcade` → "Ghost Arcade"; names that already have capitals stay.
@@ -900,6 +912,10 @@ const AUDIO_SHIM_NAMES: &[&str] = &[
 /// Whether an ISF shader reads audio, spectrum, beat or tempo: openVJ's uniforms, the names
 /// the ISF shim maps (Ghost Arcade, Synesthesia) or a Shadertoy sound channel.
 pub fn isf_audio_reactive(def: &EffectDef) -> bool {
+    // Every fosfora piece reads the audio values or the beat clock.
+    if def.fosfora.is_some() {
+        return true;
+    }
     let glsl = &def.glsl;
     let uses = |w: &str| crate::shadertoy::uses_word(glsl, w);
     AUDIO_UNIFORMS.iter().any(|w| uses(w))

@@ -47,3 +47,9 @@ Audio pictures: the waveform from the frame's samples (min and max per texel, as
 - **Host, don't port** (approved in the plan): the files stay byte for byte the author's, so updating the pack is a re-import.
 - **Core reads the JSON, render owns the WGSL**: core stays free of GPU types, as with ISF.
 - **Checked at load** like ISF: `check_effect` runs every pass's WGSL through naga, so a broken file shows in the effect errors rather than as a black clip.
+
+## Found while building
+
+- A clip can be drawn before the effect folders are read (a composition opened at start-up). The engine then makes an ISF visual for it, since the file isn't known yet. The ISF visual hands over to a fosfora one once the file turns out to be a `.pfx`.
+- fosfora's pictures are premultiplied light; openVJ mixes straight alpha. The last step of the finish converts, gives bloom that spills past an overlay's shapes its own coverage, and for an overlay that reads the picture under it (Limn, Intarsia) draws the overlay over that picture.
+- The `source` of a fosfora file is left empty, because the app labels that link "Open on Shadertoy".

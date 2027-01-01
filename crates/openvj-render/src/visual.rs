@@ -132,6 +132,9 @@ pub(crate) fn make(what: What<'_>) -> Box<dyn Visual> {
     match what {
         What::Effect(fx) if fx.kind == XRAY_ID => Box::new(crate::xray::XrayVisual),
         What::Effect(fx) if fx.kind == SHAPES_ID => Box::new(crate::shapes::ShapesVisual),
+        What::Effect(fx) if fx.ty().is_some_and(|t| t.def.fosfora.is_some()) => {
+            Box::<crate::fosfora::FosforaVisual>::default()
+        }
         What::Effect(_) => Box::<crate::effects::IsfVisual>::default(),
         What::Clip(clip) => match clip.source {
             ClipSource::Router { .. } => Box::new(crate::media::RouterVisual),
