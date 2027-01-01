@@ -66,6 +66,19 @@ NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. ope
 runtime as data files and doesn't change them. 65 of the Vidvox files are transitions, several
 of them ISF ports of gl-transitions.
 
+## fosfora effects
+
+The 25 pieces in [shaders/fosfora](shaders/fosfora) (`.pfx` files and the WGSL shaders they name),
+the shared shader libraries in `shaders/fosfora/shaders/lib` and the bloom and composite shaders in
+`shaders/fosfora/shaders/builtin` come unchanged from
+[fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond, under the MIT
+licence or the Apache licence 2.0, at your choice. The folder holds both licence texts and a NOTICE
+listing every piece, also in `Contents/Resources/shaders/` in the app. openVJ loads the pieces at
+runtime as data files and compiles the libraries, the finish and fosfora's shader preamble
+(`crates/openvj-render/src/fosfora_preamble.wgsl`, copied from fosfora's effect loader) into the
+app. The host that draws them (`crates/openvj-render/src/fosfora.rs`) follows fosfora's pass
+executor and post-processing.
+
 ## Analogue looks from vhs-productions
 
 The VHS Tape, CRT, Weak Signal, Static, Vertical Roll, Sync Tear, Digital Glitch, Ordered Dither,

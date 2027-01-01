@@ -2014,3 +2014,141 @@ fn shader_transition_mixes_the_two_clips() {
     let m = mean(&e.read_target(e.output()));
     assert!((m[0] - 127.5).abs() < 4.0 && (m[2] - 127.5).abs() < 4.0, "half and half: {m:?}");
 }
+
+/// Audio and tempo for the fosfora tests: a beat at 120 bpm with a kick on it and every
+/// band moving, so the pieces that wait for sound have something to show.
+fn lively(now: f64) -> ModInputs {
+    let mut i = inputs(now);
+    let pulse = (1.0 - i.beat.fract() as f32).powi(4);
+    let wave = |k: f32| 0.5 + 0.4 * (now as f32 * (1.0 + k) * 1.7).sin();
+    i.bands = [0.3 + 0.6 * pulse, wave(1.0), wave(2.0), wave(3.0)];
+    i.overall.level = 0.4 + 0.4 * pulse;
+    i.overall.hits = pulse;
+    i.overall.presence = 0.6;
+    i.detail.bands = std::array::from_fn(|k| if k < 2 { 0.3 + 0.6 * pulse } else { wave(k as f32) });
+    i.detail.kick = pulse;
+    i.detail.onset = pulse;
+    i.detail.flux = 0.3;
+    i.detail.brightness = wave(0.5);
+    i.detail.noisiness = 0.3;
+    i.detail.rolloff = 0.6;
+    i.detail.bandwidth = 0.5;
+    i.detail.chroma = std::array::from_fn(|k| if k % 4 == 0 { 0.8 } else { 0.1 });
+    i.detail.key = Some(openvj_core::MusicalKey { tonic: 9, minor: true });
+    i.detail.key_confidence = 0.8;
+    i
+}
+
+/// Every piece of the bundled Fosfora pack compiles on the GPU and draws. Set
+/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each.
+#[test]
+fn fosfora_pack_renders() {
+    use openvj_core::{effect_folders::Scanner, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let shots = std::env::var_os("OPENVJ_FOSFORA_SHOTS").map(std::path::PathBuf::from);
+    let (w, h) = if shots.is_some() { (480, 270) } else { (96, 54) };
+    let Some(mut e) = engine(w, h) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
+    let r = Scanner::new(vec![dir], check_effect).scan().unwrap();
+    assert!(r.errors.is_empty(), "{:#?}", r.errors);
+    assert_eq!((r.generators.len(), r.effects.len()), (22, 3), "the pieces that need no particles");
+    let lib = r.into_library();
+    let pieces: Vec<_> =
+        lib.generators().iter().chain(lib.all()).filter(|t| t.def.fosfora.is_some()).cloned().collect();
+    set_library(lib);
+    // Something with edges and colour for the three that read the picture under them.
+    let mut under = Composition::new(w, h, 1, 1);
+    let img = under.set_clip(0, 0, ClipSource::Image { path: "under.png".into() }).unwrap();
+    // It moves: Fluvid draws nothing over a still picture.
+    let picture = |shift: u32| -> Vec<u8> {
+        (0..64u32)
+            .flat_map(|i| {
+                let (x, y) = ((i + shift) % 8, i / 8);
+                if (x / 2 + y / 2) % 2 == 0 { [230, 60 + 20 * x as u8, 40, 255] } else { [20, 40, 30 * y as u8, 255] }
+            })
+            .collect()
+    };
+    e.set_media_frame(img, 8, 8, &picture(0));
+    under.trigger(0, 0, 0.0);
+    let mut failed = Vec::new();
+    for t in &pieces {
+        let id = t.id();
+        let comp = if t.is_generator() {
+            let mut c = Composition::new(w, h, 1, 1);
+            c.set_clip(0, 0, ClipSource::isf(id));
+            c.trigger(0, 0, 0.0);
+            c
+        } else {
+            let mut c = under.clone();
+            c.layers[0].effects = vec![Effect::new(id)];
+            c
+        };
+        let scope = e.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for frame in 0..if shots.is_some() { 90 } else { 12 } {
+            let now = 0.5 + frame as f64 / 30.0;
+            // Sound to draw: a 110 Hz tone and a spectrum that leans on the bass.
+            let tone: Vec<f32> = (0..1600)
+                .map(|i| ((now * 48_000.0 + i as f64) * 110.0 / 48_000.0 * std::f64::consts::TAU).sin() as f32 * 0.6)
+                .collect();
+            e.set_audio_samples(&tone, 48_000, 1.0);
+            let bins: Vec<[f32; 4]> = (0..SPECTRUM_BINS)
+                .map(|b| {
+                    [(1.0 - b as f32 / 200.0).max(0.0) * (0.5 + 0.5 * (now as f32 * 3.0 + b as f32 * 0.1).sin()); 4]
+                })
+                .collect();
+            e.set_spectrum(Some(&bins));
+            if !t.is_generator() {
+                e.set_media_frame(img, 8, 8, &picture(frame / 4));
+            }
+            let now_inputs = lively(now);
+            e.render(&comp, now, &now_inputs, None);
+        }
+        let gpu_error = pollster::block_on(scope.pop());
+        let px = e.read_target(e.output());
+        let m = mean(&px);
+        if let Some(err) = e.effect_error(id).map(str::to_owned).or(gpu_error.map(|g| g.to_string())) {
+            failed.push(format!("{id}: {}", err.lines().next().unwrap_or_default()));
+        } else if m.iter().sum::<f32>() < 0.5 {
+            failed.push(format!("{id}: draws black"));
+        }
+        if let Some(dir) = &shots {
+            std::fs::create_dir_all(dir).unwrap();
+            image::save_buffer(dir.join(format!("{}.png", t.name())), &px, w, h, image::ColorType::Rgba8).unwrap();
+        }
+    }
+    set_library(openvj_core::EffectLibrary::builtin());
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A fosfora overlay lets the layer under it show wherever it draws nothing.
+#[test]
+fn fosfora_overlays_keep_their_transparency() {
+    use openvj_core::{effect_folders::Scanner, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut e) = engine(96, 54) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
+    set_library(Scanner::new(vec![dir], check_effect).scan().unwrap().into_library());
+    let mut comp = Composition::new(96, 54, 2, 1);
+    let img = comp.set_clip(0, 0, ClipSource::Image { path: "red.png".into() }).unwrap();
+    e.set_media_frame(img, 1, 1, &[255, 0, 0, 255]);
+    comp.set_clip(1, 0, ClipSource::isf("pfx-bezel"));
+    comp.trigger(0, 0, 0.0);
+    comp.trigger(1, 0, 0.0);
+    for frame in 0..4 {
+        let now = 0.5 + frame as f64 / 30.0;
+        e.render(&comp, now, &lively(now), None);
+    }
+    let px = e.read_target(e.output());
+    // Bezel frames the picture: the middle is untouched, the whole isn't.
+    let middle = &px[(27 * 96 + 48) * 4..][..4];
+    assert!(middle[0] > 240 && middle[1] < 10 && middle[2] < 10, "{middle:?}");
+    let m = mean(&px);
+    assert!(m[1] > 0.3, "the frame is drawn over the red: {m:?}");
+    set_library(openvj_core::EffectLibrary::builtin());
+}

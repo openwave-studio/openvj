@@ -3,7 +3,8 @@
 //! openVJ looks in `~/Documents/openVJ/Effects`, the standard ISF folders on macOS
 //! (`~/Library/Graphics/ISF`, `/Library/Graphics/ISF`) and `OPENVJ_EFFECTS_DIR`, subfolders
 //! included. Every `.fs` file with an `inputImage` input is an effect; the others are ISF
-//! generators, which play as clips. [`Scanner`] remembers each file's size and modification time so a rescan only
+//! generators, which play as clips. Fosfora `.pfx` files load the same way (see
+//! [`crate::fosfora`]): one that reads the picture under it is an effect, the others generators. [`Scanner`] remembers each file's size and modification time so a rescan only
 //! re-reads what changed, and [`watch`] rescans about once a second and swaps the
 //! [effect library](crate::library()) when something changed.
 
@@ -60,7 +61,8 @@ pub fn default_dirs() -> Vec<PathBuf> {
 struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
-    /// When the `.vs` file next to it changed and its size, if there is one.
+    /// When the `.vs` file next to it changed and its size, if there is one. For a fosfora
+    /// file: the latest change and the total size of the shaders it names.
     vs: Option<(Option<SystemTime>, u64)>,
 }
 
@@ -177,7 +179,8 @@ fn clash(path: &Path, t: &EffectType, other: &str) -> EffectError {
     }
 }
 
-/// Collects `.fs` files (and Shadertoy and gl-transitions `.glsl` files) under `dir`, skipping hidden entries.
+/// Collects `.fs` files (and Shadertoy and gl-transitions `.glsl` files, and fosfora `.pfx`
+/// files) under `dir`, skipping hidden entries.
 ///
 /// A `.glsl` file has to be read to tell what it is. `known` holds the files of the last
 /// scan, so an unchanged one isn't read again every second.
@@ -198,6 +201,19 @@ fn find_fs(dir: &Path, out: &mut Vec<(PathBuf, Stamp)>, depth: usize, known: &Ha
         }
         let is_fs = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fs"));
         let is_glsl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glsl"));
+        if is_pfx(&path) {
+            // Its shaders are separate files: a change to any of them reloads it.
+            let shaders = match known.get(&path) {
+                Some((_, Loaded::Effect(t))) => t.def.fosfora.as_ref().map(|f| f.files.clone()).unwrap_or_default(),
+                _ => crate::fosfora::shader_files(&path),
+            };
+            let stats = shaders.iter().filter_map(|p| std::fs::metadata(p).ok());
+            let vs = stats.fold((None, 0), |(latest, len): (Option<SystemTime>, u64), m| {
+                (latest.max(m.modified().ok()), len + m.len())
+            });
+            out.push((path, Stamp { modified: meta.modified().ok(), len: meta.len(), vs: Some(vs) }));
+            continue;
+        }
         if !is_fs && !is_glsl {
             continue;
         }
@@ -221,7 +237,31 @@ fn is_shader_glsl(path: &Path) -> bool {
             .is_ok_and(|s| crate::shadertoy::uses_word(&s, "mainImage") || crate::gl_transition::is_gl_transition(&s))
 }
 
+fn is_pfx(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::fosfora::EXTENSION))
+}
+
+/// Loads a fosfora `.pfx` file with its shaders.
+fn load_pfx(path: &Path, check: Check) -> Loaded {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let error = |name: String, message: String| {
+        eprintln!("effect {}: {message}", path.display());
+        Loaded::Error(EffectError { path: path.to_owned(), name, message })
+    };
+    let def = match crate::fosfora::load(path) {
+        Ok(d) => d,
+        Err(e) => return error(stem, e),
+    };
+    if let Err(e) = check(&def) {
+        return error(def.name, e);
+    }
+    Loaded::Effect(Arc::new(EffectType::new(def, Some(path.to_owned()))))
+}
+
 fn load(path: &Path, stamp: Stamp, check: Check) -> Loaded {
+    if is_pfx(path) {
+        return load_pfx(path, check);
+    }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let error = |name: String, message: String| {
         eprintln!("effect {}: {message}", path.display());
@@ -402,5 +442,42 @@ mod tests {
         assert_eq!(ty.def.description, "Edited test");
         assert_eq!(fx.values(&crate::ModInputs::default()), [0.9]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fosfora_files_load_and_follow_their_shaders() {
+        let d = temp_dir("pfx");
+        let pfx = |shader: &str, extra: &str| {
+            format!(
+                r#"{{"name": "Glow", "shader": "{shader}", "inputs": [{{"type": "Float", "name": "speed", "default": 0.5, "min": 0.0, "max": 1.0}}]{extra}}}"#
+            )
+        };
+        // fosfora's own layout (effects/ beside shaders/) and a file with its shader next to it.
+        write(&d.join("pack/effects/glow.pfx"), &pfx("glow.wgsl", ""));
+        write(&d.join("pack/shaders/glow.wgsl"), "// one");
+        write(&d.join("flat.pfx"), &pfx("flat.wgsl", ""));
+        write(&d.join("flat.wgsl"), "// flat");
+        write(&d.join("lost.pfx"), &pfx("nowhere.wgsl", ""));
+        write(&d.join("swarm.pfx"), &pfx("flat.wgsl", r#", "particles": {"max_count": 100}"#));
+        let mut s = Scanner::new(vec![d.clone()], ok);
+        let r = s.scan().unwrap();
+        let ids: Vec<&str> = r.generators.iter().map(|t| t.id()).collect();
+        assert_eq!(ids, ["pfx-flat", "pfx-glow"]);
+        assert!(r.effects.is_empty());
+        let messages: Vec<&str> = r.errors.iter().map(|e| e.message.as_str()).collect();
+        assert!(messages.iter().any(|m| m.contains("nowhere.wgsl")), "{messages:?}");
+        assert!(messages.iter().any(|m| m.contains("GPU particles")), "{messages:?}");
+        let glow = r.generators.iter().find(|t| t.id() == "pfx-glow").unwrap();
+        assert_eq!(glow.def.fosfora.as_ref().unwrap().passes[0].wgsl, "// one");
+        assert_eq!(crate::library::pack_name(glow), "Pack", "named after the folder above effects/");
+        assert!(s.scan().is_none(), "nothing changed");
+
+        // Saving the shader reloads the file that names it.
+        write(&d.join("pack/shaders/glow.wgsl"), "// two, longer");
+        let r = s.scan().expect("the shader changed");
+        let again = r.generators.iter().find(|t| t.id() == "pfx-glow").unwrap();
+        assert_eq!(again.def.fosfora.as_ref().unwrap().passes[0].wgsl, "// two, longer");
+        assert_ne!(again.version, glow.version);
+        std::fs::remove_dir_all(&d).ok();
     }
 }

@@ -8,6 +8,7 @@ pub mod discover;
 mod effect;
 pub mod effect_folders;
 pub mod effect_preset;
+pub mod fosfora;
 mod generator;
 pub mod gl_transition;
 pub mod history;
