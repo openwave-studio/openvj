@@ -23,6 +23,10 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 - A **Noise loop** tempo shape in the map menu: a smooth, irregular movement that repeats exactly every cycle, so it loops on the phrase.
 
+### Performance
+
+- Click the fps readout in the status bar to record frame times, and click it again to save a report in `~/Documents/openVJ/Performance`: how evenly frames come out, how much of each frame goes to the visuals and how much to the interface, and the longest stalls.
+
 ## [0.2.0] - 2026-11-27
 
 Four layouts to perform with, a library to sort hundreds of visuals, MilkDrop and Shadertoy, MIDI learn, OSC, undo, and more of Resolume's blend modes, effects and mapping.

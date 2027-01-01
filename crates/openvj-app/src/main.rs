@@ -13,6 +13,7 @@ mod media_browser;
 mod midi;
 mod milk_pack;
 mod osc;
+mod perf;
 mod player;
 mod prefs;
 mod shadertoy_import;
@@ -127,6 +128,8 @@ const DOCK_HEIGHT: &str = "mixer_dock_height";
 
 fn main() -> Result<()> {
     let (instance, adapter, device, queue) = init_gpu()?;
+    let gpu = adapter.get_info();
+    let gpu = format!("{} ({:?})", gpu.name, gpu.backend);
     let selector = slint::BackendSelector::new();
     #[cfg(target_os = "macos")]
     let selector = selector.with_winit_window_attributes_hook(titlebar::hook);
@@ -166,6 +169,12 @@ fn main() -> Result<()> {
         });
     }
     let out = OutputWindow::new()?;
+    {
+        let mut a = app.borrow_mut();
+        a.perf.gpu = gpu;
+        a.perf.main.attach(ui.window());
+        a.perf.out.attach(out.window());
+    }
     // Open in the layout used last time (Mixer the first time).
     // OPENVJ_LAYOUT=n opens layout n (0 Mixer, 1 Player, 2 Synthesis, 3 Discover), for screenshots.
     ui.set_layout(std::env::var("OPENVJ_LAYOUT").ok().and_then(|v| v.parse().ok()).unwrap_or_else(prefs::layout));
@@ -857,6 +866,14 @@ fn main() -> Result<()> {
             with_app(&app, &w, &o, |a| a.output_shown(show));
         }
     };
+    // Debug aid: OPENVJ_OUTPUT=1 opens the output window at start-up.
+    if std::env::var_os("OPENVJ_OUTPUT").is_some() {
+        show_output(true, None);
+    }
+    {
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        ui.on_perf_clicked(move || with_app(&app, &w, &o, |a| a.toggle_perf()));
+    }
     {
         let (app, show) = (app.clone(), show_output.clone());
         ui.on_toggle_output(move || {
