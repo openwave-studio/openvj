@@ -2,7 +2,7 @@
 //!
 //! `cargo run -p openvj-render --example check_isf -- <folder>...` prints one line per
 //! file that fails (`ERROR<TAB>path<TAB>message`) and a summary, and exits non-zero if any
-//! file failed. `scripts/import-ghost-arcade.py` uses it to drop files that don't compile.
+//! file failed. `scripts/import-ghost-arcade.py` and `scripts/import-isf-packs.py` use it to drop files that don't compile.
 
 use openvj_core::effect_folders::Scanner;
 

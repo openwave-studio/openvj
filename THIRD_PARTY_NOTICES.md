@@ -32,6 +32,16 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
+## Vidvox and Gnomalab ISF shaders
+
+The 196 shaders in [shaders/vidvox](shaders/vidvox) come from Vidvox's
+[ISF-Files](https://github.com/Vidvox/ISF-Files) collection, © Vidvox and the ISF contributors.
+The 18 effects in [shaders/gnomalab](shaders/gnomalab) come from the
+[VDMX ISF Effects Suite](https://github.com/Gnomalab/VDMX-ISF-Effects-Suite), © 2026 Juan José
+Fernández Rivero (Gnomalab). Both are under the MIT licence. Each folder holds its licence and a
+NOTICE listing every file, also in `Contents/Resources/shaders/` in the app. openVJ loads them at
+runtime as data files and doesn't change them.
+
 ## Fonts
 
 - **Inter Tabular**: [Inter](https://github.com/rsms/inter) by Rasmus Andersson, with tabular
