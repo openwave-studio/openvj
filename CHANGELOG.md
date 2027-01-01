@@ -54,6 +54,7 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 ### Performance
 
 - Copying many files into the MilkDrop or effects folder, or installing the MilkDrop pack, no longer freezes the picture about once a second: the browser now updates once, when the folder has stopped changing.
+- The output windows are now drawn by their own thread, in step with the display they are on, and no longer wait for the main window. A busy or slow interface doesn't slow the moving picture on the projector. (Clip triggers and video frames still wait for the interface; that comes next.)
 - Click the fps readout in the status bar to record frame times, and click it again to save a report in `~/Documents/openVJ/Performance`: how evenly frames come out, how much of each frame goes to the visuals and how much to the interface, and the longest stalls.
 
 ## [0.2.0] - 2026-11-27

@@ -385,6 +385,14 @@ impl Effect {
         })
     }
 
+    /// Whether an event input (a momentary trigger) is on.
+    pub fn has_events(&self) -> bool {
+        let Some(t) = self.ty() else { return false };
+        t.channels.iter().any(|ch| {
+            t.input(ch).ty == crate::isf::InputType::Event && self.params.get(&ch.key).is_some_and(|p| p.value != 0.0)
+        })
+    }
+
     /// Turns event inputs (momentary triggers) back off. Call once per frame after rendering.
     pub fn clear_events(&mut self) {
         let Some(t) = self.ty() else { return };

@@ -39,6 +39,14 @@ The preview, output monitor, screen and thumbnail textures are created by the en
 
 Readbacks (thumbnail copies, the Syphon fallback, mapping detection) must not wait on the device inside the show loop: they poll, as thumbnails.rs already does.
 
+## Stage 1 as built
+
+- The engine is not owned by the show thread yet. It sits behind one lock (`SharedEngine`): the show thread holds it while it renders, maps and records the present passes (about 1 ms on an M1 Pro), and the interface holds it for single calls (frame uploads, thumbnails, audition, Syphon). The interface never holds it while it draws or rebuilds lists, so an interface stall cannot block the show thread. Stage 2 removes the lock by giving the show thread the engine outright.
+- The snapshot is the whole composition, cloned once per interface tick. The show thread renders the newest one, with its own clock for shader time, and never skips a snapshot that carries an event input (a momentary trigger), so events still fire for exactly one rendered frame.
+- While the interface is stalled the show keeps animating (generators, effects, mapping), but clips are not triggered and video frames are not uploaded, because playback still runs on the interface thread. That is stage 2.
+- Syphon stays on the interface thread: it asks the engine to share pictures before the snapshot is sent and publishes what the show thread rendered last. Receivers get the interface's tick rate.
+- The output windows are presented one after the other with `AutoVsync`. With two projectors this may need one of them off vsync; to be measured.
+
 ## Risks
 
 - `Engine` and everything it holds must be `Send`. Non-`Send` pieces today (Syphon's Objective-C objects, some `Rc`s in the app) need checking early: task 1.1.
