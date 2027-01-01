@@ -53,6 +53,12 @@ if [[ -d shaders ]]; then
   ditto shaders "$contents/Resources/shaders"
 fi
 
+# Data files of the X-Ray effect: the face tracking models (Apache-2.0) and the anatomy models
+# (CC BY-SA 2.1 JP), each folder with its own NOTICE.
+if [[ -d assets ]]; then
+  ditto assets "$contents/Resources/assets"
+fi
+
 # openVJ's licence and the third-party notices (Syphon's BSD licence, the fonts' OFL; FFmpeg's
 # licences are added below with FFmpeg itself).
 cp LICENSE "$contents/Resources/LICENSE"
