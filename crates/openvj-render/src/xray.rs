@@ -15,7 +15,7 @@ use openvj_core::xray::{HEAD_CENTRE, HeadFit, JAW_PIVOT, JAW_SWING, XrayFrame};
 use openvj_core::{ClipId, Effect, ModInputs};
 use wgpu::util::DeviceExt;
 
-use super::{Draw, Engine, HDR, Pass, TRANSPARENT, Target, UNIFORM_STRIDE, Uniforms};
+use super::{CustomStep, Draw, Engine, HDR, Pass, TRANSPARENT, Target, UNIFORM_STRIDE, Uniforms};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -36,13 +36,14 @@ pub(super) enum Kind {
 }
 
 /// One draw of an X-Ray pass.
-pub(super) struct XrayDraw {
-    pub kind: Kind,
+struct XrayDraw {
+    kind: Kind,
     /// Index into [`Xray::meshes`]; unused by [`Kind::Copy`].
-    pub mesh: usize,
-    pub uniforms: XrayUniforms,
+    mesh: usize,
+    uniforms: XrayUniforms,
 }
 
+#[derive(Clone)]
 struct Mesh {
     name: String,
     vertices: wgpu::Buffer,
@@ -58,6 +59,8 @@ pub(super) struct Xray {
     veil: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
+    /// Draws of this frame whose uniforms are already in `uniform_buf`.
+    used: u64,
 }
 
 /// A mesh as read from the data files: positions, smooth normals, triangles.
@@ -252,6 +255,7 @@ impl Xray {
             glow: make("vs_mesh", "fs_glow", Some(add), true),
             layout,
             uniform_buf: Engine::create_uniform_buffer(device, 64 * UNIFORM_STRIDE),
+            used: 0,
         }
     }
 
@@ -259,38 +263,37 @@ impl Xray {
         self.meshes.iter().position(|m| m.name == name)
     }
 
-    /// Uploads the uniforms of this frame's X-Ray draws, each at its own aligned offset,
-    /// in pass order.
-    pub(super) fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, passes: &[Pass]) {
-        let mut data = Vec::new();
-        for p in passes {
-            if let Draw::Xray { draws, .. } = &p.draw {
-                for d in draws {
-                    let at = data.len();
-                    data.resize(at + UNIFORM_STRIDE as usize, 0u8);
-                    data[at..at + size_of::<XrayUniforms>()].copy_from_slice(bytemuck::bytes_of(&d.uniforms));
-                }
-            }
-        }
-        if data.len() as u64 > self.uniform_buf.size() {
-            self.uniform_buf = Engine::create_uniform_buffer(device, (data.len() as u64).next_power_of_two());
-        }
-        if !data.is_empty() {
-            queue.write_buffer(&self.uniform_buf, 0, &data);
-        }
+    /// Starts the next frame's draws at the top of the uniform buffer again.
+    pub(super) fn end_frame(&mut self) {
+        self.used = 0;
     }
 
-    /// Records one X-Ray pass's draws. `first` is the index of its first draw among all of
-    /// this frame's X-Ray draws (see [`Xray::upload`]).
-    pub(super) fn draw(
-        &self,
+    /// The step that draws `draws` over the picture `src` into `target`. Their uniforms are
+    /// uploaded now, each at its own aligned offset after the frame's earlier X-Ray draws.
+    fn step(
+        &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         sampler: &wgpu::Sampler,
-        rp: &mut wgpu::RenderPass<'_>,
         src: &wgpu::TextureView,
-        draws: &[XrayDraw],
-        first: usize,
-    ) {
+        target: &wgpu::TextureView,
+        draws: Vec<XrayDraw>,
+    ) -> CustomStep {
+        let stride = UNIFORM_STRIDE as usize;
+        let mut data = vec![0u8; draws.len() * stride];
+        for (i, d) in draws.iter().enumerate() {
+            data[i * stride..i * stride + size_of::<XrayUniforms>()].copy_from_slice(bytemuck::bytes_of(&d.uniforms));
+        }
+        if self.used * UNIFORM_STRIDE + data.len() as u64 > self.uniform_buf.size() {
+            // Steps recorded earlier this frame keep the buffer they were given.
+            let size = (data.len() as u64).max(self.uniform_buf.size() * 2);
+            self.uniform_buf = Engine::create_uniform_buffer(device, size);
+            self.used = 0;
+        }
+        let first = self.used;
+        queue.write_buffer(&self.uniform_buf, first * UNIFORM_STRIDE, &data);
+        self.used += draws.len() as u64;
+
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.layout,
@@ -307,23 +310,42 @@ impl Xray {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(src) },
             ],
         });
-        for (i, d) in draws.iter().enumerate() {
-            let offset = ((first + i) as u64 * UNIFORM_STRIDE) as u32;
-            rp.set_bind_group(0, &bind_group, &[offset]);
-            match d.kind {
-                Kind::Copy => {
-                    rp.set_pipeline(&self.copy);
-                    rp.draw(0..3, 0..1);
-                }
-                Kind::Veil | Kind::Glow => {
-                    let Some(mesh) = self.meshes.get(d.mesh) else { continue };
-                    rp.set_pipeline(if d.kind == Kind::Veil { &self.veil } else { &self.glow });
-                    rp.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    rp.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-                    rp.draw_indexed(0..mesh.count, 0, 0..1);
+        let (copy, veil, glow) = (self.copy.clone(), self.veil.clone(), self.glow.clone());
+        let draws: Vec<(Kind, Option<Mesh>)> =
+            draws.iter().map(|d| (d.kind, self.meshes.get(d.mesh).cloned())).collect();
+        let target = target.clone();
+        Box::new(move |encoder| {
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("xray"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            for (i, (kind, mesh)) in draws.iter().enumerate() {
+                let offset = ((first + i as u64) * UNIFORM_STRIDE) as u32;
+                rp.set_bind_group(0, &bind_group, &[offset]);
+                match (kind, mesh) {
+                    (Kind::Copy, _) => {
+                        rp.set_pipeline(&copy);
+                        rp.draw(0..3, 0..1);
+                    }
+                    (_, Some(mesh)) => {
+                        rp.set_pipeline(if *kind == Kind::Veil { &veil } else { &glow });
+                        rp.set_vertex_buffer(0, mesh.vertices.slice(..));
+                        rp.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                        rp.draw_indexed(0..mesh.count, 0, 0..1);
+                    }
+                    (_, None) => {}
                 }
             }
-        }
+        })
     }
 }
 
@@ -422,7 +444,7 @@ impl Engine {
             }
             self.xray = Some(loaded);
         }
-        let xray = self.xray.as_ref()?.as_ref().ok()?;
+        let xray = self.xray.as_mut()?.as_mut().ok()?;
         let frame = XrayFrame::new(&fx.values(inputs), inputs);
         let target = scratch.iter().find(|t| t.id != src.id)?.clone();
 
@@ -466,8 +488,9 @@ impl Engine {
             layer(Kind::Glow, "cerebrum", swollen, CEREBRUM, 1.0, share * 0.36, false);
             layer(Kind::Glow, "hindbrain", swollen, HINDBRAIN, 1.0, share * 0.6, false);
         }
+        let step = xray.step(&self.device, &self.queue, &self.sampler, &src.view, &target.view, draws);
         passes.push(Pass {
-            draw: Draw::Xray { draws, src: src.view.clone() },
+            draw: Draw::Custom(step),
             target: target.view.clone(),
             format: target.format,
             clear: TRANSPARENT,
