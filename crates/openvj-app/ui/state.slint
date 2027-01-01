@@ -77,6 +77,16 @@ export struct ParamData {
     restartable: bool,
 }
 
+/// A picker for a setting that isn't a number: an image file, another layer's picture or
+/// a colour pool (see links.slint).
+export struct LinkRow {
+    // The setting's name in the effect's or generator's links.
+    key: string,
+    label: string,
+    choices: [string],
+    current: int,
+}
+
 export struct EffectData {
     /// The effect's id, such as "blur", for Paste settings and its presets.
     kind: string,
@@ -85,6 +95,8 @@ export struct EffectData {
     /// Where the effect came from, such as its Shadertoy page; empty for most.
     source: string,
     params: [ParamData],
+    /// Pickers for the effect's image inputs.
+    links: [LinkRow],
 }
 
 export struct CellData {

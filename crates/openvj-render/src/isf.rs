@@ -44,6 +44,8 @@ pub(crate) struct CompiledEffect {
     pub textures: Vec<(u32, String)>,
     /// (binding, sampler name).
     pub samplers: Vec<(u32, String)>,
+    /// Drawn as a quad by the file's own vertex shader, not the shared full-screen triangle.
+    pub quad: bool,
 }
 
 /// Prefix of the int members standing in for bool inputs (bools can't live in uniform blocks).
@@ -62,11 +64,8 @@ pub(crate) fn target_names(def: &EffectDef) -> Vec<String> {
     out
 }
 
-/// The GLSL handed to naga.
-pub(crate) fn glsl_source(def: &EffectDef) -> String {
-    if def.glsl.contains("#version") {
-        return def.glsl.clone();
-    }
+/// The bindings, defines and macros both stages start with.
+fn preamble(def: &EffectDef) -> String {
     let mut s = String::from(
         "#version 450\n\
          layout(set = 0, binding = 0) uniform ISF_Globals {\n\
@@ -102,6 +101,10 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
         s += &format!("layout(set = 0, binding = {binding}) uniform texture2D {name};\n");
         binding += 1;
     }
+    for input in def.inputs.iter().filter(|i| matches!(i.ty, InputType::Audio { .. })) {
+        s += &format!("layout(set = 0, binding = {binding}) uniform texture2D {};\n", input.name);
+        binding += 1;
+    }
     // Pictures the caller hands in by name (a transition's start and end images).
     for input in def.extra_images() {
         s += &format!("layout(set = 0, binding = {binding}) uniform texture2D {};\n", input.name);
@@ -120,21 +123,26 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
             InputType::Long { .. } => members += &format!("    int {n};\n"),
             InputType::Bool { .. } | InputType::Event => {
                 members += &format!("    int {BOOL_PREFIX}{n};\n");
-                defines += &format!("#define {n} ({BOOL_PREFIX}{n} != 0)\n");
+                let name = if is_swizzle(n) { format!("{SWIZZLE_PREFIX}{n}") } else { n.clone() };
+                defines += &format!("#define {name} ({BOOL_PREFIX}{n} != 0)\n");
             }
             InputType::Color { .. } => members += &format!("    vec4 {n};\n"),
             InputType::Point2D { .. } => members += &format!("    vec2 {n};\n"),
-            InputType::Image => {}
+            InputType::Image | InputType::Audio { .. } => {}
         }
     }
     if !members.is_empty() {
         s += &format!("layout(set = 0, binding = {binding}) uniform ISF_Inputs {{\n{members}}};\n");
     }
     s += &defines;
-    s += "layout(location = 0) in vec2 isf_FragNormCoord;\n\
-          layout(location = 0) out vec4 isf_FragColor;\n\
-          #define gl_FragColor isf_FragColor\n\
-          #define vv_FragNormCoord isf_FragNormCoord\n\
+    // VDMX's private name for an image's rectangle, which a few of its files read.
+    for input in def.inputs.iter().filter(|i| i.ty == InputType::Image) {
+        let rect = format!("_{}_imgRect", input.name);
+        if uses_word(&def.glsl, &rect) {
+            s += &format!("#define {rect} vec4(0.0, 0.0, IMG_SIZE({}))\n", input.name);
+        }
+    }
+    s += "#define vv_FragNormCoord isf_FragNormCoord\n\
           #define IMG_NORM_PIXEL(img, c) texture(sampler2D(img, isf_sampler), c)\n\
           #define IMG_THIS_PIXEL(img) IMG_NORM_PIXEL(img, isf_FragNormCoord)\n\
           #define IMG_THIS_NORM_PIXEL(img) IMG_NORM_PIXEL(img, isf_FragNormCoord)\n\
@@ -146,8 +154,76 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
     s += &ghost_arcade_shim(def);
     s += &synesthesia_shim(def);
     s += &shadertoy_shim(def);
+    s
+}
+
+/// Prefix of the define standing in for a bool input whose name is also a swizzle.
+const SWIZZLE_PREFIX: &str = "isf_in_";
+
+/// A one-letter name that is also a vector component (`r`, `x`): a `#define` for it would
+/// rewrite every `.r` in the file.
+fn is_swizzle(name: &str) -> bool {
+    name.len() == 1 && "rgbaxyzwstpq".contains(name)
+}
+
+/// The shader's code with its own lines cleaned up for GLSL 450: redeclared built-ins
+/// blanked, and bool inputs named like a vector component renamed where they aren't one.
+fn body(def: &EffectDef, glsl: &str) -> String {
+    let mut out = without_redeclared_builtins(glsl);
+    for input in &def.inputs {
+        let n = input.name.as_str();
+        if !matches!(input.ty, InputType::Bool { .. } | InputType::Event) || !is_swizzle(n) {
+            continue;
+        }
+        let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut renamed = String::with_capacity(out.len() + 64);
+        let mut rest = out.as_str();
+        while let Some(i) = rest.find(n) {
+            let (before, after) = (&rest[..i], &rest[i + 1..]);
+            renamed += before;
+            if before.ends_with(ident) || before.trim_end().ends_with('.') || after.starts_with(ident) {
+                renamed += n;
+            } else {
+                renamed += SWIZZLE_PREFIX;
+                renamed += n;
+            }
+            rest = after;
+        }
+        renamed += rest;
+        out = renamed;
+    }
+    out
+}
+
+/// Whether the file's `.vs` vertex shader is used. A file with its own `#version` line
+/// brings its own bindings, which a generated vertex stage can't share.
+fn has_vertex(def: &EffectDef) -> bool {
+    def.vertex.is_some() && !def.glsl.contains("#version")
+}
+
+/// The fragment GLSL handed to naga.
+#[cfg(test)]
+pub(crate) fn glsl_source(def: &EffectDef) -> String {
+    fragment_source(def).unwrap_or_else(|e| format!("#error {e}\n"))
+}
+
+fn fragment_source(def: &EffectDef) -> Result<String, String> {
+    if def.glsl.contains("#version") {
+        return Ok(def.glsl.clone());
+    }
+    let mut s = preamble(def);
+    s += "layout(location = 0) in vec2 isf_FragNormCoord;\n\
+          layout(location = 0) out vec4 isf_FragColor;\n\
+          #define gl_FragColor isf_FragColor\n";
     s += "#line 1\n";
-    s += &without_redeclared_builtins(&def.glsl);
+    let body = body(def, &def.glsl);
+    if has_vertex(def) {
+        let vs = def.vertex.as_deref().unwrap_or_default();
+        let (body, copies) = rewrite_varyings(&body, &varyings(vs)?, Stage::Fragment)?;
+        s += &wrap_main(&body, "", &copies)?;
+    } else {
+        s += &body;
+    }
     if needs_main_image_wrapper(&def.glsl) {
         // Shadertoy's origin is bottom-left, openVJ's top-left; its alpha is usually junk.
         s += "\nvoid main() {\n\
@@ -156,7 +232,191 @@ pub(crate) fn glsl_source(def: &EffectDef) -> String {
               \x20   isf_FragColor = vec4(st_color.rgb, 1.0);\n\
               }\n";
     }
-    s
+    Ok(s)
+}
+
+/// The vertex GLSL handed to naga for a file with a `.vs`: the same preamble as the
+/// fragment stage, `isf_vertShaderInit()` and the file's code with its varyings numbered.
+///
+/// Such a file is drawn as a quad of two triangles ([`QUAD_VERTICES`]), so a shader that
+/// moves `gl_Position` moves the picture's corners.
+pub(crate) fn vertex_source(def: &EffectDef) -> Option<Result<String, String>> {
+    if !has_vertex(def) {
+        return None;
+    }
+    let vs = def.vertex.as_deref()?;
+    Some((|| {
+        let mut s = preamble(def);
+        s += "layout(location = 0) out vec2 isf_FragNormCoord;\n\
+              void isf_vertShaderInit() {\n\
+              \x20   int i = int(gl_VertexIndex);\n\
+              \x20   vec2 p = vec2(float(i == 1 || i == 4 || i == 5), float(i >= 2 && i != 4));\n\
+              \x20   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n\
+              \x20   isf_FragNormCoord = vec2(p.x, 1.0 - p.y);\n\
+              }\n\
+              #define vv_vertShaderInit isf_vertShaderInit\n\
+              #line 1\n";
+        let body = body(def, vs);
+        let (body, copies) = rewrite_varyings(&body, &varyings(vs)?, Stage::Vertex)?;
+        s += &wrap_main(&body, &copies, "")?;
+        Ok(s)
+    })())
+}
+
+/// Vertices of a pass drawn with the file's own vertex shader.
+pub(crate) const QUAD_VERTICES: u32 = 6;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Vertex,
+    Fragment,
+}
+
+/// A value the vertex shader hands to the fragment shader.
+#[derive(Debug, Clone, PartialEq)]
+struct Varying {
+    name: String,
+    ty: String,
+    /// Length, for an array.
+    len: Option<u32>,
+    /// Its first location; an array or a matrix takes one per element or column.
+    location: u32,
+}
+
+impl Varying {
+    /// The type and count of the plain values it travels as: arrays and matrices can't
+    /// cross stages, so they go element by element.
+    fn parts(&self) -> Result<(&str, u32), String> {
+        let (part, columns) = match self.ty.as_str() {
+            "mat2" => ("vec2", Some(2)),
+            "mat3" => ("vec3", Some(3)),
+            "mat4" => ("vec4", Some(4)),
+            "float" | "vec2" | "vec3" | "vec4" => (self.ty.as_str(), None),
+            other => return Err(format!("varying {}: type {other} isn't supported", self.name)),
+        };
+        match (columns, self.len) {
+            (Some(_), Some(_)) => Err(format!("varying {}: arrays of matrices aren't supported", self.name)),
+            (Some(n), None) | (None, Some(n)) => Ok((part, n)),
+            (None, None) => Ok((part, 1)),
+        }
+    }
+
+    fn composite(&self) -> bool {
+        self.len.is_some() || self.ty.starts_with("mat")
+    }
+}
+
+/// A declared name and its array length.
+type Declared = (String, Option<u32>);
+
+/// A line declaring varyings (`varying vec2 a, b[3];`, or `out`/`in` for the stage), as
+/// (type, [(name, array length)]).
+fn varying_decl(line: &str, stage: Stage) -> Option<(String, Vec<Declared>)> {
+    let code = line.split("//").next()?.trim();
+    let code = code.strip_suffix(';')?;
+    let keyword = if stage == Stage::Vertex { "out" } else { "in" };
+    let rest = code.strip_prefix("varying").or_else(|| code.strip_prefix(keyword))?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let mut words = rest.split_whitespace().filter(|w| !matches!(*w, "lowp" | "mediump" | "highp"));
+    let ty = words.next()?.to_owned();
+    let names = words.collect::<Vec<_>>().join(" ");
+    let mut out = Vec::new();
+    for item in names.split(',') {
+        let item = item.trim();
+        let (name, len) = match item.split_once('[') {
+            Some((name, len)) => (name.trim(), Some(len.trim().strip_suffix(']')?.trim().parse().ok()?)),
+            None => (item, None),
+        };
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        out.push((name.to_owned(), len));
+    }
+    (!out.is_empty()).then_some((ty, out))
+}
+
+/// The varyings a vertex shader declares, numbered from location 1 in the order they
+/// first appear (0 is `isf_FragNormCoord`). A name declared again, as in the two branches
+/// of an `#if __VERSION__`, keeps its number.
+fn varyings(vs: &str) -> Result<Vec<Varying>, String> {
+    let mut out: Vec<Varying> = Vec::new();
+    let mut location = 1;
+    for line in vs.lines() {
+        let Some((ty, names)) = varying_decl(line, Stage::Vertex) else { continue };
+        for (name, len) in names {
+            if out.iter().any(|v| v.name == name) {
+                continue;
+            }
+            let v = Varying { name, ty: ty.clone(), len, location };
+            location += v.parts()?.1;
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+
+/// Rewrites a stage's varying declarations to numbered ones, and returns with the code
+/// the statements that copy arrays and matrices to or from the plain values they travel
+/// as. Lines keep their numbers.
+fn rewrite_varyings(src: &str, varyings: &[Varying], stage: Stage) -> Result<(String, String), String> {
+    let dir = if stage == Stage::Vertex { "out" } else { "in" };
+    let mut out = String::with_capacity(src.len() + 256);
+    let mut copies = String::new();
+    let mut copied: Vec<&str> = Vec::new();
+    // Old GLSL takes the `varying` branch of `#if __VERSION__ <= 120`; this is GLSL 450.
+    for line in src.replace("__VERSION__", "450").lines() {
+        let Some((ty, names)) = varying_decl(line, stage) else {
+            out += line;
+            out.push('\n');
+            continue;
+        };
+        for (name, len) in names {
+            let Some(v) = varyings.iter().find(|v| v.name == name) else {
+                return Err(format!("varying {name} isn't set by the vertex shader"));
+            };
+            if (v.ty.as_str(), v.len) != (ty.as_str(), len) {
+                return Err(format!("varying {name} is declared differently in the .vs and .fs files"));
+            }
+            let (part, count) = v.parts()?;
+            if !v.composite() {
+                out += &format!("layout(location = {}) {dir} {part} {name}; ", v.location);
+                continue;
+            }
+            match len {
+                Some(n) => out += &format!("{ty} {name}[{n}]; "),
+                None => out += &format!("{ty} {name}; "),
+            }
+            for k in 0..count {
+                out += &format!("layout(location = {}) {dir} {part} isf_v_{name}_{k}; ", v.location + k);
+                if !copied.contains(&v.name.as_str()) {
+                    copies += &match stage {
+                        Stage::Vertex => format!("    isf_v_{name}_{k} = {name}[{k}];\n"),
+                        Stage::Fragment => format!("    {name}[{k}] = isf_v_{name}_{k};\n"),
+                    };
+                }
+            }
+            copied.push(&v.name);
+        }
+        out.push('\n');
+    }
+    Ok((out, copies))
+}
+
+/// Renames the code's `main` and adds one that runs `before`, the code's, then `after`.
+/// With nothing to run around it the code is returned as it is.
+fn wrap_main(src: &str, after: &str, before: &str) -> Result<String, String> {
+    if after.is_empty() && before.is_empty() {
+        return Ok(src.to_owned());
+    }
+    let at = main_position(src).ok_or("the shader has no main function")?;
+    let mut s = String::with_capacity(src.len() + after.len() + before.len() + 64);
+    s += &src[..at];
+    s += "isf_user_main";
+    s += &src[at + 4..];
+    s += &format!("\nvoid main() {{\n{before}    isf_user_main();\n{after}}}\n");
+    Ok(s)
 }
 
 /// openVJ's audio in Shadertoy's sound-channel layout (see [`openvj_core::shadertoy`]).
@@ -233,7 +493,12 @@ fn needs_main_image_wrapper(glsl: &str) -> bool {
 }
 
 fn has_main(glsl: &str) -> bool {
-    glsl.match_indices("main").any(|(i, _)| {
+    main_position(glsl).is_some()
+}
+
+/// Where the name of the `void main(` definition starts.
+fn main_position(glsl: &str) -> Option<usize> {
+    glsl.match_indices("main").map(|(i, _)| i).find(|&i| {
         let before = glsl[..i].trim_end();
         let after = glsl[i + 4..].trim_start();
         before.ends_with("void")
@@ -381,15 +646,24 @@ fn without_redeclared_builtins(glsl: &str) -> String {
     out
 }
 
-/// Parses and validates the GLSL. The error is a readable compiler message.
+/// Parses and validates the fragment GLSL. The error is a readable compiler message.
 pub(crate) fn parse(def: &EffectDef) -> Result<naga::Module, String> {
-    let src = glsl_source(def);
+    parse_stage(&fragment_source(def)?, naga::ShaderStage::Fragment)
+}
+
+/// Parses and validates the file's vertex shader, when it has one.
+pub(crate) fn parse_vertex(def: &EffectDef) -> Result<Option<naga::Module>, String> {
+    let Some(src) = vertex_source(def) else { return Ok(None) };
+    parse_stage(&src?, naga::ShaderStage::Vertex).map(Some).map_err(|e| format!("in the .vs file: {e}"))
+}
+
+fn parse_stage(src: &str, stage: naga::ShaderStage) -> Result<naga::Module, String> {
     let module = naga::front::glsl::Frontend::default()
-        .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Fragment), &src)
-        .map_err(|e| e.emit_to_string(&src))?;
+        .parse(&naga::front::glsl::Options::from(stage), src)
+        .map_err(|e| e.emit_to_string(src))?;
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
         .validate(&module)
-        .map_err(|e| e.emit_to_string(&src))?;
+        .map_err(|e| e.emit_to_string(src))?;
     Ok(module)
 }
 
@@ -450,12 +724,24 @@ pub(crate) fn compile(
     def: &EffectDef,
 ) -> Result<CompiledEffect, String> {
     let module = parse(def)?;
-    let Reflection { blocks, textures, samplers } = reflect(&module)?;
+    let vertex_module = parse_vertex(def)?;
+    let Reflection { mut blocks, mut textures, mut samplers } = reflect(&module)?;
+    if let Some(vm) = &vertex_module {
+        // Both stages start with the same preamble, so a binding means the same in each.
+        let v = reflect(vm)?;
+        blocks.extend(
+            v.blocks.into_iter().filter(|b| !blocks.iter().any(|o| o.binding == b.binding)).collect::<Vec<_>>(),
+        );
+        textures.extend(v.textures.into_iter().filter(|t| !textures.contains(t)).collect::<Vec<_>>());
+        samplers.extend(v.samplers.into_iter().filter(|t| !samplers.contains(t)).collect::<Vec<_>>());
+    }
+    let visibility =
+        if vertex_module.is_some() { wgpu::ShaderStages::VERTEX_FRAGMENT } else { wgpu::ShaderStages::FRAGMENT };
     let mut entries = Vec::new();
     for b in &blocks {
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: b.binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
@@ -467,7 +753,7 @@ pub(crate) fn compile(
     for (binding, _) in &textures {
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: *binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -479,7 +765,7 @@ pub(crate) fn compile(
     for (binding, _) in &samplers {
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: *binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility,
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
         });
@@ -495,12 +781,19 @@ pub(crate) fn compile(
         label: Some(&def.id),
         source: wgpu::ShaderSource::Naga(Cow::Owned(module)),
     });
+    let quad = vertex_module.is_some();
+    let own_vertex = vertex_module.map(|vm| {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(&def.id),
+            source: wgpu::ShaderSource::Naga(Cow::Owned(vm)),
+        })
+    });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(&def.id),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
-            module: vertex,
-            entry_point: Some("vs_main"),
+            module: own_vertex.as_ref().unwrap_or(vertex),
+            entry_point: Some(if quad { "main" } else { "vs_main" }),
             compilation_options: Default::default(),
             buffers: &[],
         },
@@ -516,7 +809,7 @@ pub(crate) fn compile(
         multiview_mask: None,
         cache: None,
     });
-    Ok(CompiledEffect { pipeline, layout, blocks, textures, samplers })
+    Ok(CompiledEffect { pipeline, layout, blocks, textures, samplers, quad })
 }
 
 /// Named values for one pass; anything a block asks for that isn't here is zero.

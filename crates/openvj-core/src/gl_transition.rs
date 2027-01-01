@@ -116,6 +116,7 @@ pub fn parse(source: &str, stem: &str) -> Result<EffectDef, String> {
         source: format!("https://gl-transitions.com/editor/{stem}"),
         imported: Vec::new(),
         glsl,
+        vertex: None,
     })
 }
 

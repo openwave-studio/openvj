@@ -68,21 +68,30 @@ impl Engine {
     }
 
     /// Keeps a route texture for every input a playing (or previewed) Layer Router clip
-    /// reads, and lets go of the rest.
+    /// reads, and every one an effect or generator takes a picture from (a Shapes clip's
+    /// colours, an ISF image input), and lets go of the rest.
     pub(crate) fn keep_routes(&mut self, comp: &Composition, preview: Option<ClipId>) {
+        // Every chain that draws, and the sources of the clips that play.
+        let mut chains: Vec<&[Effect]> = vec![&comp.effects];
+        chains.extend(comp.groups.iter().map(|g| g.effects.as_slice()));
+        chains.extend(comp.layers.iter().map(|l| l.effects.as_slice()));
+        let mut wanted: HashSet<RouterInput> = HashSet::new();
         let ids = comp.live_clip_ids().into_iter().chain(preview);
-        let wanted: HashSet<RouterInput> = ids
-            .filter_map(|id| comp.layers.iter().find_map(|l| l.clip_by_id(id)))
-            .filter_map(|c| match &c.source {
-                ClipSource::Router { input } => Some(*input),
-                // A Shapes clip that takes its colours from a layer's picture.
-                ClipSource::Isf { generator } => generator.links.values().find_map(|l| match l {
-                    openvj_core::Link::Router { input } => Some(*input),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .collect();
+        for clip in ids.filter_map(|id| comp.layers.iter().find_map(|l| l.clip_by_id(id))) {
+            chains.push(&clip.effects);
+            match &clip.source {
+                ClipSource::Router { input } => {
+                    wanted.insert(*input);
+                }
+                ClipSource::Isf { generator } => chains.push(std::slice::from_ref(generator)),
+                _ => {}
+            }
+        }
+        for link in chains.iter().flat_map(|c| c.iter()).filter(|fx| fx.enabled).flat_map(|fx| fx.links.values()) {
+            if let openvj_core::Link::Router { input } = link {
+                wanted.insert(*input);
+            }
+        }
         let size = self.size();
         self.routes.retain(|input, t| wanted.contains(input) && (t.width, t.height) == size);
         for input in wanted {
@@ -149,6 +158,7 @@ impl Engine {
             passes,
             spectrum: &self.spectrum_view,
             shadertoy_audio: &self.shadertoy_audio_view,
+            isf_audio: &self.isf_audio,
             routes: &self.routes,
             strips: &self.pool_strips,
             active_pool: self.active_pool,

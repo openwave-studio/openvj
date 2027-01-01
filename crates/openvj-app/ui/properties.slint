@@ -10,7 +10,7 @@ import { Drag } from "drag.slint";
 import { Timeline, ClipTimeline } from "timeline.slint";
 import { FxMenu, FxMenuButton } from "fx_menu.slint";
 import { PoolSection } from "pools.slint";
-import { LinkRows } from "links.slint";
+import { LinkRows, ClipLinks } from "links.slint";
 import { Transitions, TransitionPicker } from "transitions.slint";
 
 /// One effect in a chain: header with bypass, menu, reorder and remove, then its parameters.
@@ -97,6 +97,12 @@ component EffectCard inherits Rectangle {
             mod-source(i, s) => { root.mod-source(i, s); }
             mod-amount(i, a) => { root.mod-amount(i, a); }
             mod-tempo(i, r) => { root.mod-tempo(i, r); }
+        }
+        // The effect's image inputs: a file or another layer's picture.
+        if root.data.links.length > 0: LinkRows {
+            opacity: root.data.enabled ? 1 : 0.5;
+            rows: root.data.links;
+            picked(key, i) => { ClipLinks.effect-picked(root.scope, root.index, key, i); }
         }
     }
 }

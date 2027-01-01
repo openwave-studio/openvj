@@ -1524,7 +1524,7 @@ impl App {
                 ),
             ],
         );
-        self.comp_fx.update(&comp.effects, &inputs);
+        self.comp_fx.update(&comp.effects, comp, &inputs);
 
         match comp.layers.get(self.selected_layer) {
             Some(layer) => {
@@ -1538,9 +1538,9 @@ impl App {
                         volume_row(LAYER_VOLUME_INDEX, layer.volume_db),
                     ],
                 );
-                self.layer_fx.update(&layer.effects, &inputs);
-                self.layer_tf.update(std::slice::from_ref(&layer.transform), &inputs);
-                self.layer_look.update(std::slice::from_ref(&layer.look), &inputs);
+                self.layer_fx.update(&layer.effects, comp, &inputs);
+                self.layer_tf.update(std::slice::from_ref(&layer.transform), comp, &inputs);
+                self.layer_look.update(std::slice::from_ref(&layer.look), comp, &inputs);
                 match &layer.overlay {
                     Some(o) => {
                         let speed = o.clip.speed;
@@ -1569,21 +1569,21 @@ impl App {
                                 flag(OV_FLIP_H, "Hor Flip", o.flip_h),
                             ],
                         );
-                        self.overlay_look.update(std::slice::from_ref(&o.look), &inputs);
+                        self.overlay_look.update(std::slice::from_ref(&o.look), comp, &inputs);
                     }
                     None => {
                         update_model(&self.overlay_params, Vec::new());
-                        self.overlay_look.update(&[], &inputs);
+                        self.overlay_look.update(&[], comp, &inputs);
                     }
                 }
             }
             None => {
                 update_model(&self.layer_params, Vec::new());
-                self.layer_fx.update(&[], &inputs);
-                self.layer_tf.update(&[], &inputs);
-                self.layer_look.update(&[], &inputs);
+                self.layer_fx.update(&[], comp, &inputs);
+                self.layer_tf.update(&[], comp, &inputs);
+                self.layer_look.update(&[], comp, &inputs);
                 update_model(&self.overlay_params, Vec::new());
-                self.overlay_look.update(&[], &inputs);
+                self.overlay_look.update(&[], comp, &inputs);
             }
         }
 
@@ -1591,11 +1591,11 @@ impl App {
             Some(group) => {
                 let opacity = Param { value: group.opacity, modulation: group.opacity_mod };
                 update_model(&self.group_params, vec![param_row(0, "Opacity", &opacity, 1.0, &inputs, pct)]);
-                self.group_fx.update(&group.effects, &inputs);
+                self.group_fx.update(&group.effects, comp, &inputs);
             }
             None => {
                 update_model(&self.group_params, Vec::new());
-                self.group_fx.update(&[], &inputs);
+                self.group_fx.update(&[], comp, &inputs);
             }
         }
 
@@ -1605,8 +1605,8 @@ impl App {
             clip.and_then(|c| clip_param_ref(c, scope::CLIP_FX, e as i32, i).and_then(|r| c.macro_of(&r)))
                 .map_or(-1, |m| m as i32)
         };
-        self.clip_fx.update_marked(clip.map_or(&[][..], |c| &c.effects), &inputs, &mark);
-        self.clip_tf.update(clip.map_or(&[][..], |c| std::slice::from_ref(&c.transform)), &inputs);
+        self.clip_fx.update_marked(clip.map_or(&[][..], |c| &c.effects), comp, &inputs, &mark);
+        self.clip_tf.update(clip.map_or(&[][..], |c| std::slice::from_ref(&c.transform)), comp, &inputs);
         let shader = clip.and_then(|c| c.transition.shader());
         update_model(
             &self.transition_params,
@@ -4812,18 +4812,27 @@ fn fixed_row(index: usize, name: &str, value: f32, reset: f32, display: String) 
 struct EffectModels {
     effects: Rc<VecModel<EffectData>>,
     params: Vec<Rc<VecModel<ParamData>>>,
+    /// The pickers of each card's image inputs, kept so a card only redraws when they change.
+    links: Vec<ModelRc<crate::LinkRow>>,
     /// A clip's chain: its tempo mappings can restart when the clip launches.
     restartable: bool,
 }
 
 impl EffectModels {
-    fn update(&mut self, chain: &[Effect], inputs: &ModInputs) {
-        self.update_marked(chain, inputs, &|_, _| -1);
+    fn update(&mut self, chain: &[Effect], comp: &Composition, inputs: &ModInputs) {
+        self.update_marked(chain, comp, inputs, &|_, _| -1);
     }
 
     /// `mark(effect, index)` is the macro moving that parameter, or -1.
-    fn update_marked(&mut self, chain: &[Effect], inputs: &ModInputs, mark: &dyn Fn(usize, usize) -> i32) {
+    fn update_marked(
+        &mut self,
+        chain: &[Effect],
+        comp: &Composition,
+        inputs: &ModInputs,
+        mark: &dyn Fn(usize, usize) -> i32,
+    ) {
         self.params.resize_with(chain.len(), || Rc::new(VecModel::default()));
+        self.links.resize_with(chain.len(), ModelRc::default);
         let mut rows = Vec::with_capacity(chain.len());
         for (e, (fx, model)) in chain.iter().zip(&self.params).enumerate() {
             let mut params: Vec<ParamData> = match fx.ty() {
@@ -4847,12 +4856,17 @@ impl EffectModels {
             update_model(model, params);
             let source =
                 fx.ty().map(|t| t.def.source.clone()).filter(|u| u.starts_with("https://")).unwrap_or_default();
+            let links = links::link_rows_data(links::image_pickers(fx, comp));
+            if !links::same_rows(&self.links[e], &links) {
+                self.links[e] = ModelRc::new(VecModel::from(links));
+            }
             rows.push(EffectData {
                 kind: fx.kind.as_str().into(),
                 name: fx.name().into(),
                 enabled: fx.enabled,
                 source: source.into(),
                 params: ModelRc::from(model.clone()),
+                links: self.links[e].clone(),
             });
         }
         update_model(&self.effects, rows);

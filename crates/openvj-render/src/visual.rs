@@ -108,6 +108,7 @@ pub(crate) struct FrameCx<'a> {
     /// This frame's audio as textures (see [`crate::Engine::set_spectrum`]).
     pub spectrum: &'a wgpu::TextureView,
     pub shadertoy_audio: &'a wgpu::TextureView,
+    pub isf_audio: &'a crate::effects::IsfAudio,
     /// Pictures of layers, groups and the composition that a visual may read (see
     /// [`crate::Engine::keep_routes`]).
     pub routes: &'a HashMap<RouterInput, Target>,

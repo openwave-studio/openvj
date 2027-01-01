@@ -347,6 +347,24 @@ fn main() -> Result<()> {
         });
     }
 
+    // The same pickers on effect cards, for an effect's image inputs.
+    {
+        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        ui.global::<ClipLinks>().on_effect_picked(move |scope, effect, key, index| {
+            let (effect, index) = (effect.max(0) as usize, index.max(0) as usize);
+            let choice = app.try_borrow_mut().ok().and_then(|mut a| a.effect_link_choice(scope, effect, &key, index));
+            if choice == Some(app::LinkChoice::ChooseFile) {
+                let dialog =
+                    rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).set_title("Choose an image");
+                if let Some(path) = dialog.pick_file() {
+                    with_app(&app, &w, &o, |a| a.effect_link_file(scope, effect, &key, &path));
+                }
+            } else {
+                with_app(&app, &w, &o, |a| a.effect_link_pick(scope, effect, &key, index));
+            }
+        });
+    }
+
     // The clip grid's right-click menus (ui/grid_menu.slint).
     {
         let g = ui.global::<GridMenu>();

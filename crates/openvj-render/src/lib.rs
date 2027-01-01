@@ -41,7 +41,8 @@ pub use wgpu;
 /// Checks that an effect's GLSL compiles, without a GPU. Effect folders use it so broken
 /// files show their error in the browser before anyone adds them.
 pub fn check_effect(def: &openvj_core::isf::EffectDef) -> Result<(), String> {
-    isf::parse(def).map(|_| ())
+    isf::parse(def)?;
+    isf::parse_vertex(def).map(|_| ())
 }
 
 /// Size of live clip thumbnails in the grid.
@@ -384,6 +385,8 @@ pub struct Engine {
     /// The same audio in Shadertoy's 512×2 sound-channel layout.
     shadertoy_audio: wgpu::Texture,
     shadertoy_audio_view: wgpu::TextureView,
+    /// The waveform and spectrum as ISF `audio` and `audioFFT` inputs read them.
+    isf_audio: effects::IsfAudio,
     /// The composition's colour pools as textures, and the active one, for the Shapes generator.
     pool_strips: Vec<shapes::PoolStrip>,
     active_pool: usize,
@@ -550,6 +553,7 @@ impl Engine {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let isf_audio = effects::IsfAudio::new(&device);
         let spectrum_view = spectrum.create_view(&Default::default());
         let (sw, sh) = isf::SHADERTOY_AUDIO_SIZE;
         let shadertoy_audio = device.create_texture(&wgpu::TextureDescriptor {
@@ -582,6 +586,7 @@ impl Engine {
             spectrum_silent: false,
             shadertoy_audio,
             shadertoy_audio_view,
+            isf_audio,
             pool_strips: Vec::new(),
             active_pool: 0,
             routes: HashMap::new(),
