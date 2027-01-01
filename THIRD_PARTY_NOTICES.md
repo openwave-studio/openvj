@@ -65,6 +65,23 @@ MIT licence, reproduced in
 The editor they come from runs at <https://www.vhs.productions>. Their noise functions are Dave
 Hoskins' "Hash without Sine" (MIT, © 2014 David Hoskins).
 
+## X-Ray effect: anatomy models and face tracking models
+
+The X-Ray effect is rebuilt from [X-Ray Mirror](https://github.com/Hashem-Al-Ghaili/xray-mirror),
+© 2026 Hashem Al-Ghaili, under the MIT licence: its glow shader and the way it fits the models
+to a face.
+
+- **Anatomy models** ([assets/anatomy](assets/anatomy)): X-Ray Mirror's simplified head meshes,
+  made from BodyParts3D, © The Database Center for Life Science, licensed under CC
+  Attribution-Share Alike 2.1 Japan (<https://creativecommons.org/licenses/by-sa/2.1/jp/>).
+  openVJ loads them at runtime as data files. See the NOTICE in that folder.
+- **Face tracking models** ([assets/face-tracking](assets/face-tracking)): the BlazeFace
+  short-range detector and Face Mesh V2 from Google's MediaPipe Face Landmarker, under the
+  Apache License 2.0, unchanged. They run through [tract](https://github.com/sonos/tract) (MIT or
+  Apache-2.0).
+
+Both folders are in `Contents/Resources/assets/` in the app.
+
 ## Fonts
 
 - **Inter Tabular**: [Inter](https://github.com/rsms/inter) by Rasmus Andersson, with tabular
