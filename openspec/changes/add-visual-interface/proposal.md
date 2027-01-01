@@ -35,7 +35,7 @@ Out of scope, each its own change after this one: extra picture inputs and verte
 
 Everything that edits `openvj-render/src/lib.rs` conflicts with the split, so the order is agreed with those threads:
 
-1. Merge first, all small: the X-ray mirror (`add-xray-mirror-effect`), PR #56 per-layer Syphon outputs (`add-layer-syphon-outputs`) and richer audio (`add-richer-audio-analysis`). PR #55 (frame-time recorder), #57 (Vidvox and Gnomalab packs) and #58 (analogue looks) are already in.
+1. Already in main: the X-ray mirror (#54), per-layer Syphon outputs (#56), richer audio (#60), the frame-time recorder (#55), the Vidvox and Gnomalab packs (#57) and the analogue looks (#58).
 2. Then this change, in the four PRs listed in tasks.md. PR 1 only moves code, so other render work should pause for the day it is open.
 3. Then the output thread (no proposal yet), which builds on the `Send` engine.
 
