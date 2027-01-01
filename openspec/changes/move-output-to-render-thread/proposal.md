@@ -43,11 +43,10 @@ Out of scope: rendering layers on several threads, a quality drop on weak GPUs, 
 
 ## Conflicts
 
-- PR #54 (X-Ray effect) adds a 3D pass and a tracking thread next to the render loop. Merge #54 first.
+- PR #54 (X-Ray effect, a 3D pass and a tracking thread) and PR #56 (Syphon output per layer) touched the same loop and have merged. #56 left the shared pictures owned by the engine and Syphon with two per-frame entry points, which is what this change needs.
 - The planned `Visual` interface in openvj-render (effects-plan thread) reshapes `Engine::render`. Merge it first: visuals that take data in only and hold `Send` state make this change smaller.
-- PR #56 (Syphon output per layer) changes `syphon_out.rs` and the engine's shared outputs. Merge #56 first.
 - Every open change edits `src/app.rs`. Stage 2 moves large parts of it, so it should land in a quiet window agreed with the other threads, and they merge main in straight after.
-- Suggested order: #54, #56, the Visual refactor, then stage 1, then stage 2.
+- Suggested order: the Visual refactor, then stage 1, then stage 2.
 
 ## Open questions
 
