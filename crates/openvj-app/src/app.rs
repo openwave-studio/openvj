@@ -403,12 +403,12 @@ pub struct App {
     /// The pool name last shown in its field, so typing there isn't overwritten.
     pool_name_shown: Option<String>,
     /// [`EffectLibrary::generation`] the Effects tab shows.
-    effects_generation: Option<u64>,
+    effects_generation: crate::library::Settled<u64>,
     /// Ids of the ISF generators in the Sources tab, after the built-ins, in row order.
     /// The community pack download as last shown (see [`crate::milk_pack`]).
     milk_pack_shown: crate::milk_pack::Progress,
     /// [`MilkLibrary::generation`](openvj_core::milkdrop::MilkLibrary) the MilkDrop tab shows.
-    milk_generation: Option<u64>,
+    milk_generation: crate::library::Settled<u64>,
     browser_dirty: bool,
     images_dirty: bool,
     /// The output window's picture must be fetched again after the next mapped frame.
@@ -564,8 +564,8 @@ impl App {
             props_dirty: true,
             pool_hsv: None,
             pool_name_shown: None,
-            effects_generation: None,
-            milk_generation: None,
+            effects_generation: Default::default(),
+            milk_generation: Default::default(),
             milk_pack_shown: crate::milk_pack::Progress::Idle,
             browser_dirty: true,
             images_dirty: true,
@@ -3730,11 +3730,7 @@ impl App {
     /// Refreshes the Effects tab when effect folders changed.
     fn update_effect_library(&mut self, ui: &MainWindow) {
         let lib = library();
-        if self.effects_generation == Some(lib.generation) {
-            return;
-        }
-        let first = self.effects_generation.is_none();
-        self.effects_generation = Some(lib.generation);
+        let Some(first) = self.effects_generation.poll(lib.generation, Instant::now()) else { return };
         let folder = openvj_core::effect_folders::user_dir()
             .map(|d| browser::short_path(&d, 60))
             .unwrap_or_else(|| "the openVJ effects folder".into());
@@ -3812,11 +3808,7 @@ impl App {
     /// Refreshes the MilkDrop tab when the MilkDrop folders changed.
     fn update_milk_library(&mut self, ui: &MainWindow) {
         let lib = milk_library();
-        if self.milk_generation == Some(lib.generation) {
-            return;
-        }
-        let first = self.milk_generation.is_none();
-        self.milk_generation = Some(lib.generation);
+        let Some(first) = self.milk_generation.poll(lib.generation, Instant::now()) else { return };
         let folder = openvj_core::milkdrop::user_dir()
             .map(|d| browser::short_path(&d, 60))
             .unwrap_or_else(|| "the openVJ MilkDrop folder".into());

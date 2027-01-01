@@ -14,6 +14,56 @@ use openvj_core::{ClipSource, Effect, GeneratorKind, library as effect_library};
 use openvj_render::{Engine, Thumbnail, ThumbnailSource, effect_test_source};
 
 /// How long after a change the library file is written.
+/// How long a folder library must stay unchanged before the interface rebuilds for it. The
+/// folder watchers rescan once a second, so this joins a run of changes (a pack being
+/// unpacked, a batch of files being copied) into one rebuild.
+const QUIET: Duration = Duration::from_millis(1250);
+
+/// Tells the interface when to rebuild for a folder library. The first version shows at
+/// once. After that a new version shows once it has stayed the same for [`QUIET`], because
+/// rebuilding the browser for hundreds of items takes long enough to drop frames, and a pack
+/// being unpacked changes the folder every second.
+#[derive(Debug)]
+pub struct Settled<T> {
+    shown: Option<T>,
+    seen: Option<(T, Instant)>,
+}
+
+impl<T> Default for Settled<T> {
+    fn default() -> Self {
+        Self { shown: None, seen: None }
+    }
+}
+
+impl<T: PartialEq + Copy> Settled<T> {
+    /// Returns whether to rebuild for `current` now: `Some(true)` for the first version,
+    /// `Some(false)` for a later one that has settled.
+    pub fn poll(&mut self, current: T, now: Instant) -> Option<bool> {
+        if self.shown == Some(current) {
+            self.seen = None;
+            return None;
+        }
+        if self.shown.is_none() {
+            self.shown = Some(current);
+            return Some(true);
+        }
+        match self.seen {
+            Some((seen, since)) if seen == current => {
+                if now.duration_since(since) < QUIET {
+                    return None;
+                }
+                self.shown = Some(current);
+                self.seen = None;
+                Some(false)
+            }
+            _ => {
+                self.seen = Some((current, now));
+                None
+            }
+        }
+    }
+}
+
 const SAVE_DELAY: Duration = Duration::from_secs(2);
 
 /// Bump when thumbnails should be rendered again (a new look for effects, a new size).
@@ -50,8 +100,8 @@ pub struct AppLibrary {
     /// left alone rather than overwritten).
     path: Option<PathBuf>,
     changed_at: Option<Instant>,
-    effects_generation: Option<u64>,
-    milk_generation: Option<u64>,
+    /// The effect and MilkDrop library generations the items were built from.
+    folders: Settled<(u64, u64)>,
     /// The presets folder needs listing again (a preset was saved).
     presets_dirty: bool,
     pub thumbs: ThumbCache,
@@ -73,8 +123,7 @@ impl AppLibrary {
             lib: Library::new(Vec::new(), file),
             path,
             changed_at: None,
-            effects_generation: None,
-            milk_generation: None,
+            folders: Settled::default(),
             presets_dirty: true,
             thumbs: ThumbCache::new(cache_dir().map(|d| d.join("Thumbnails"))),
             view: LibraryView::default(),
@@ -96,14 +145,10 @@ impl AppLibrary {
     pub fn refresh(&mut self) -> bool {
         let fx = effect_library();
         let milk = milk_library();
-        if self.effects_generation == Some(fx.generation)
-            && self.milk_generation == Some(milk.generation)
-            && !self.presets_dirty
-        {
+        let folders = self.folders.poll((fx.generation, milk.generation), Instant::now()).is_some();
+        if !folders && !self.presets_dirty {
             return false;
         }
-        self.effects_generation = Some(fx.generation);
-        self.milk_generation = Some(milk.generation);
         self.presets_dirty = false;
         let bundled = openvj_core::effect_folders::bundled_dir();
         let mut items = scan_items(&fx, &milk, bundled.as_deref());
@@ -738,6 +783,23 @@ pub fn thousands(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settled_shows_the_first_version_at_once_and_later_ones_when_quiet() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut s = Settled::default();
+        assert_eq!(s.poll(1, at(0)), Some(true));
+        assert_eq!(s.poll(1, at(16)), None);
+        // A pack being unpacked: a new version every second never settles.
+        assert_eq!(s.poll(2, at(1000)), None);
+        assert_eq!(s.poll(3, at(2000)), None);
+        assert_eq!(s.poll(4, at(3000)), None);
+        assert_eq!(s.poll(4, at(4000)), None);
+        // Quiet for long enough: one rebuild for the whole run.
+        assert_eq!(s.poll(4, at(3000) + QUIET), Some(false));
+        assert_eq!(s.poll(4, at(9000)), None);
+    }
 
     #[test]
     fn thumb_keys_follow_file_content() {
