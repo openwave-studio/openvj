@@ -30,6 +30,7 @@ pub mod shapes;
 mod song;
 mod sound;
 mod tempo;
+pub mod xray;
 
 pub use composition::*;
 pub use effect::*;

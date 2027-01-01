@@ -51,6 +51,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("thermal_camera", include_str!("../effects/thermal_camera.fs")),
     ("colourizer", include_str!("../effects/colourizer.fs")),
     ("lens_finish", include_str!("../effects/lens_finish.fs")),
+    (crate::xray::XRAY_ID, include_str!("../effects/xray.fs")),
 ];
 
 /// Built-in effects that aren't listed in the Effects tab: they're fixed in a card.

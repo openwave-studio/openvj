@@ -15,6 +15,7 @@ mod mapping;
 mod milkdrop;
 mod shapes;
 mod thumbnails;
+mod xray;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -230,6 +231,11 @@ enum Draw {
         /// (binding, view) per texture.
         textures: Vec<(u32, wgpu::TextureView)>,
     },
+    /// The X-Ray effect: the picture `src`, then anatomy meshes over it (see xray.rs).
+    Xray {
+        draws: Vec<xray::XrayDraw>,
+        src: wgpu::TextureView,
+    },
     /// One frame of a MilkDrop clip's engine, at clip time `time`. Records its own passes.
     Milk {
         clip: ClipId,
@@ -383,6 +389,13 @@ pub struct Engine {
     last_passes: usize,
     /// Whether this frame's preview was already drawn from a clip on screen.
     previewed: bool,
+    /// The X-Ray effect's meshes and pipelines, loaded on first use (or why they couldn't be).
+    xray: Option<Result<xray::Xray, String>>,
+    /// Where the tracked head is in each clip's picture (see [`Engine::set_head`]).
+    heads: HashMap<ClipId, openvj_core::xray::HeadFit>,
+    /// The head in the picture the effects being recorded work on, and how that picture
+    /// covers its target.
+    head_now: Option<(openvj_core::xray::HeadFit, [f32; 2])>,
     /// MilkDrop engines, one per MilkDrop clip.
     milk: HashMap<ClipId, MilkClip>,
     /// This frame's audio for MilkDrop: mono samples, their rate and the Reactivity gain.
@@ -596,6 +609,9 @@ impl Engine {
             thumbs_at: None,
             last_passes: 0,
             previewed: false,
+            xray: None,
+            heads: HashMap::new(),
+            head_now: None,
             milk: HashMap::new(),
             pcm: Vec::new(),
             pcm_rate: 48_000,
@@ -1050,7 +1066,13 @@ impl Engine {
     ) -> Target {
         let free = |avoid: &[&Target]| scratch.iter().find(|t| avoid.iter().all(|a| a.id != t.id)).unwrap().clone();
         for fx in chain.iter().filter(|fx| fx.enabled) {
-            let Some(out) = self.isf_passes(passes, scratch, fx, fx.uid, &src, None, now, inputs) else { continue };
+            let out = if fx.kind == openvj_core::xray::XRAY_ID {
+                // Drawn natively; without a tracked head the picture passes through.
+                self.xray_pass(passes, scratch, fx, &src, inputs)
+            } else {
+                self.isf_passes(passes, scratch, fx, fx.uid, &src, None, now, inputs)
+            };
+            let Some(out) = out else { continue };
             let mix = fx.mix.eval(inputs);
             src = if mix >= 0.999 {
                 out
@@ -1235,11 +1257,13 @@ impl Engine {
     ) {
         self.clip_passes(passes, &t.fx, clip, time, inputs, target, slot);
         if clip_has_fx(clip) {
+            self.heads_of(Some(clip.id), target);
             let mut src = target.clone();
             if !clip.transform.is_noop() {
                 src = self.effect_chain(passes, &t.fx, src, std::slice::from_ref(&clip.transform), now, inputs);
             }
             src = self.effect_chain(passes, &t.fx, src, &clip.effects, now, inputs);
+            self.heads_of(None, target);
             if src.id != target.id {
                 passes.push(Self::blend_pass(target, &src, &src, MODE_MIX, 0.0));
             }
@@ -1472,7 +1496,11 @@ impl Engine {
             if !layer.transform.is_noop() {
                 src = self.effect_chain(&mut passes, &t.fx, src, std::slice::from_ref(&layer.transform), now, inputs);
             }
+            // A layer's X-Ray follows the head of the clip it is showing.
+            let showing = incoming.or(outgoing).map(|(clip, _)| clip.id);
+            self.heads_of(showing, &t.clip_a);
             let mut src = self.effect_chain(&mut passes, &t.fx, src, &layer.effects, now, inputs);
+            self.heads_of(None, &t.clip_a);
             if let Some(ov) = layer.overlay.as_ref().filter(|o| o.visible()) {
                 src = self.draw_overlay(&mut passes, &t, ov, src, now, inputs);
             }
@@ -1599,6 +1627,11 @@ impl Engine {
             self.queue.write_buffer(&self.fx_uniform_buf, 0, &fx_data);
         }
 
+        if let Some(Ok(xray)) = &mut self.xray {
+            xray.upload(&self.device, &self.queue, &passes);
+        }
+        let mut xray_draw = 0;
+
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("openvj frame") });
         let mut fx_block = 0;
@@ -1624,6 +1657,12 @@ impl Engine {
             });
             match &p.draw {
                 Draw::Clear | Draw::Milk { .. } => {}
+                Draw::Xray { draws, src } => {
+                    if let Some(Ok(xray)) = &self.xray {
+                        xray.draw(&self.device, &self.sampler, &mut rp, src, draws, xray_draw);
+                    }
+                    xray_draw += draws.len();
+                }
                 Draw::Builtin(kind) => {
                     let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
@@ -2398,6 +2437,100 @@ mod tests {
         comp.trigger(0, 0, 0.2);
         e.render(&comp, 0.3, &inputs(0.3), None);
         assert_eq!(px(&e, 4, 16), [0, 255, 0]);
+    }
+
+    /// A head looking straight out of a `w` wide picture: `px_per_cm` sets its size.
+    fn facing_head(w: f32, h: f32, centre: [f32; 2], px_per_cm: f32) -> openvj_core::xray::HeadFit {
+        let s = px_per_cm / w;
+        openvj_core::xray::HeadFit {
+            rows: [[s, 0.0, 0.0, centre[0]], [0.0, -s, 0.0, centre[1] * h / w], [0.0, 0.0, -s, 0.0]],
+            aspect: h / w,
+            jaw: 0.5,
+        }
+    }
+
+    #[test]
+    fn xray_draws_over_a_tracked_head_only() {
+        let (w, h) = (160usize, 90usize);
+        let Some(mut e) = engine(w as u32, h as u32) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let mut comp = Composition::new(w as u32, h as u32, 1, 1);
+        let grey = comp.set_clip(0, 0, ClipSource::Image { path: "face.png".into() }).unwrap();
+        e.set_media_frame(grey, 2, 2, &[90, 90, 90, 255].repeat(4));
+        comp.trigger(0, 0, 0.0);
+        e.render(&comp, 0.1, &inputs(0.1), None);
+        let plain = e.read_target(e.output());
+        let plain_passes = e.last_pass_count();
+
+        // Without a head the effect costs nothing and changes nothing.
+        comp.layers[0].clips[0].as_mut().unwrap().effects.push(Effect::new(openvj_core::xray::XRAY_ID));
+        e.render(&comp, 0.1, &inputs(0.1), None);
+        assert_eq!(e.read_target(e.output()), plain);
+        assert_eq!(e.last_pass_count(), plain_passes);
+
+        // The picture is square and the target wide, so the picture's middle band shows.
+        // A head at its centre, 3.2 px a cm: about 50 px wide on a 160 px wide target.
+        e.set_head(grey, Some(facing_head(2.0, 2.0, [0.5, 0.5], 2.0 / 50.0)));
+        assert!(e.has_head(grey));
+        let at = |px: &[u8], x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32, px[i + 3] as i32]
+        };
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.xray_error(), None);
+        let lit = e.read_target(e.output());
+        if let Ok(path) = std::env::var("OPENVJ_XRAY_DUMP") {
+            image::save_buffer(path, &lit, w as u32, h as u32, image::ColorType::Rgba8).unwrap();
+        }
+        // Far from the head the picture is untouched, and it stays opaque everywhere.
+        for (x, y) in [(3, 3), (156, 86), (8, 45), (150, 45)] {
+            assert_eq!(at(&lit, x, y), at(&plain, x, y), "at {x},{y}");
+        }
+        assert!(lit.chunks(4).all(|p| p[3] == 255));
+        // Over the head the layers show: many pixels differ from the plain picture, some
+        // darker (the veil), some brighter (the glow).
+        let changed = |px: &[u8]| {
+            let (mut darker, mut brighter) = (0, 0);
+            for (a, b) in px.chunks(4).zip(plain.chunks(4)) {
+                let d: i32 = (0..3).map(|i| a[i] as i32 - b[i] as i32).sum();
+                darker += (d < -20) as usize;
+                brighter += (d > 20) as usize;
+            }
+            (darker, brighter)
+        };
+        let (darker, brighter) = changed(&lit);
+        assert!(darker > 100 && brighter > 300, "{darker} darker, {brighter} brighter");
+
+        // Real me all the way up takes the veil away; with every layer off nothing is added.
+        let fx = |comp: &mut Composition, key: &str, v: f32| {
+            comp.layers[0].clips[0].as_mut().unwrap().effects[0].param_mut(key).unwrap().value = v
+        };
+        fx(&mut comp, "real", 1.0);
+        for layer in ["skull", "brain", "eyes", "outline"] {
+            fx(&mut comp, layer, 0.0);
+        }
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.read_target(e.output()), plain);
+
+        // The skull flashes on the beat: brighter right on it than just before the next.
+        fx(&mut comp, "skull", 1.0);
+        let light = |e: &mut Engine, comp: &Composition, beat: f64| {
+            e.render(comp, 0.5, &ModInputs { beat, ..Default::default() }, None);
+            e.read_target(e.output()).chunks(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>()
+        };
+        let (on, off) = (light(&mut e, &comp, 8.0), light(&mut e, &comp, 8.95));
+        assert!(on > off + 2000, "on the beat {on}, between beats {off}");
+
+        // On the layer instead of the clip, it follows the clip the layer shows.
+        let moved = comp.layers[0].clips[0].as_mut().unwrap().effects.remove(0);
+        comp.layers[0].effects.push(moved);
+        let on_layer = light(&mut e, &comp, 8.0);
+        assert!(on_layer.abs_diff(on) < 500 && on_layer > off + 2000, "{on_layer} on the layer, {on} on the clip");
+        e.set_head(grey, None);
+        e.render(&comp, 0.5, &inputs(0.5), None);
+        assert_eq!(e.read_target(e.output()), plain);
     }
 
     #[test]

@@ -1,0 +1,15 @@
+[package]
+name = "openvj-track"
+description = "openVJ face tracking: MediaPipe's face detector and face mesh models on a pure-Rust runtime, off the render thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+openvj-core.workspace = true
+anyhow.workspace = true
+# Pure-Rust TensorFlow Lite runtime: no TensorFlow, no C++ and no extra library to ship.
+tract-tflite = "0.23.12"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
