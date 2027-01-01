@@ -293,6 +293,8 @@ pub struct App {
     status: String,
     escape_at: Option<f64>,
     pub output_open: bool,
+    /// The frame timing recorder behind the fps readout.
+    pub perf: crate::perf::Perf,
     /// Properties tab to switch to on the next sync.
     tab_request: Option<i32>,
     /// Copied effects and the effect card to select next (src/fx_menu.rs).
@@ -470,6 +472,7 @@ impl App {
             status: String::new(),
             escape_at: None,
             output_open: false,
+            perf: crate::perf::Perf::new(),
             mapping_dirty: true,
             mapping: crate::mapping::Mapping::load(),
             mapping_ui: slint::Weak::default(),
@@ -1145,6 +1148,7 @@ impl App {
     // ---------------------------------------------------------------- frame loop
 
     pub fn frame(&mut self, ui: &MainWindow, out: &OutputWindow) {
+        self.perf.begin();
         let now = self.now();
         let dt = (now - self.last_frame).clamp(0.0, 0.25) as f32;
         self.last_frame = now;
@@ -1178,6 +1182,7 @@ impl App {
             clip.apply_macros(&inputs);
         }
         let preview = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
+        self.perf.updated();
         self.syphon_out.before_render(&mut self.engine);
         // While Automix plays, the Player's own composition goes to the output instead.
         match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
@@ -1193,6 +1198,7 @@ impl App {
             }
         }
         self.syphon_out.after_render(&self.engine);
+        self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
         ui.set_syphon_receiving(self.syphon_out.is_receiving());
         ui.set_syphon_error(self.syphon_out.error().unwrap_or_default().into());
@@ -1235,10 +1241,40 @@ impl App {
             self.frames = 0;
             self.fps_since = Instant::now();
         }
+        if self.perf.is_due() {
+            let quit = self.perf.quits_when_done();
+            self.toggle_perf();
+            if quit {
+                let _ = slint::quit_event_loop();
+            }
+        }
+        ui.set_perf_recording(self.perf.is_recording());
         self.sync(ui, out);
+        self.perf.end();
         ui.window().request_redraw();
         if self.output_open {
             out.window().request_redraw();
+        }
+    }
+
+    /// Starts recording frame times, or stops and saves the report (see perf.rs).
+    pub fn toggle_perf(&mut self) {
+        if !self.perf.is_recording() {
+            self.perf.start();
+            self.set_status("Recording frame times. Click the fps readout again to stop and save the report.");
+            return;
+        }
+        let ctx = crate::perf::Context {
+            size: (self.comp.width, self.comp.height),
+            layers: self.comp.layers.len(),
+            live_clips: self.comp.live_clip_ids().len(),
+            output_open: self.output_open,
+            layout: self.layout,
+        };
+        match self.perf.stop(&ctx) {
+            Some(Ok(path)) => self.set_status(format!("Performance report saved to {}", path.display())),
+            Some(Err(e)) => self.set_status(format!("Could not save the performance report: {e:#}")),
+            None => {}
         }
     }
 
