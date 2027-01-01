@@ -9,10 +9,10 @@
 //! map, vignette, grain) is fosfora's bloom and composite shaders.
 
 use openvj_core::fosfora::{PARAM_SLOTS, ParticleQuality, Particles, PassInput, Pfx};
+use openvj_core::isf::{EffectDef, InputType};
 use openvj_particles::audio::features::AudioFeatures;
 use openvj_particles::system::ParticleSystem;
 use openvj_particles::types::ParticleDef;
-use openvj_core::isf::{EffectDef, InputType};
 
 use super::*;
 use crate::visual::{FrameCx, Visual, VisualIo};

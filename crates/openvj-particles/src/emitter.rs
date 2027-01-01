@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/emitter.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use serde::{Deserialize, Serialize};
 
 /// Emitter shape and position definition for .pfx files.
@@ -56,4 +59,3 @@ impl EmitterDef {
         }
     }
 }
-

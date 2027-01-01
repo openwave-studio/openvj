@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/morph.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use std::path::Path;
 
 use super::image_source;
@@ -139,8 +142,7 @@ impl MorphState {
                 AutoCycle::OnBeat => {
                     if beat > 0.5 {
                         // Chroma-driven target selection: pitch class picks morph target
-                        let target = ((dominant_chroma * self.target_count as f32).floor() as u32)
-                            % self.target_count;
+                        let target = ((dominant_chroma * self.target_count as f32).floor() as u32) % self.target_count;
                         if target != self.dest_index {
                             self.trigger_morph(target);
                         } else {
@@ -223,9 +225,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let x = angle.cos() * r;
                 let y = angle.sin() * r;
                 let packed = pack_color_for_density(0.4, 0.6, 1.0, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
         "ring" => {
@@ -238,9 +238,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let x = angle.cos() * r;
                 let y = angle.sin() * r;
                 let packed = pack_color_for_density(0.3, 0.8, 0.9, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
         "grid" => {
@@ -256,9 +254,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 } else {
                     pack_color_for_density(0.2, 0.5, 0.9, nu, area, ps)
                 };
-                result.push(ParticleAux {
-                    home: [gx * 0.8, gy * 0.8, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [gx * 0.8, gy * 0.8, packed, 0.0] });
             }
         }
         "spiral" => {
@@ -274,9 +270,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let hue = t;
                 let (cr, cg, cb) = hsv_to_rgb(hue, 0.7, 0.9);
                 let packed = pack_color_for_density(cr, cg, cb, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
         "heart" => {
@@ -290,16 +284,9 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let t = dy.atan2(dx);
                 let hr = 0.7 * r;
                 let x = hr * 16.0 * t.sin().powi(3) / 16.0;
-                let y = hr
-                    * (13.0 * t.cos()
-                        - 5.0 * (2.0 * t).cos()
-                        - 2.0 * (3.0 * t).cos()
-                        - (4.0 * t).cos())
-                    / 17.0;
+                let y = hr * (13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos()) / 17.0;
                 let packed = pack_color_for_density(0.9, 0.2 + r * 0.3, 0.3, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
         "star" => {
@@ -315,9 +302,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let x = angle.cos() * r;
                 let y = angle.sin() * r;
                 let packed = pack_color_for_density(1.0, 0.85, 0.2, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
         _ => {
@@ -330,9 +315,7 @@ pub fn generate_geometry(shape: &str, max_particles: u32, particle_size: f32) ->
                 let x = angle.cos() * r;
                 let y = angle.sin() * r;
                 let packed = pack_color_for_density(0.7, 0.7, 0.7, nu, area, ps);
-                result.push(ParticleAux {
-                    home: [x, y, packed, 0.0],
-                });
+                result.push(ParticleAux { home: [x, y, packed, 0.0] });
             }
         }
     }
@@ -358,9 +341,7 @@ pub fn generate_random(max_particles: u32, particle_size: f32) -> Vec<ParticleAu
             area,
             particle_size,
         );
-        result.push(ParticleAux {
-            home: [x * 0.9, y * 0.9, packed, 0.0],
-        });
+        result.push(ParticleAux { home: [x * 0.9, y * 0.9, packed, 0.0] });
     }
     result
 }
@@ -385,11 +366,7 @@ pub fn load_morph_target(
 
     if let Some(text) = def.source.strip_prefix("text:") {
         let data = text_source::render_text_to_particles(text, max_particles, particle_size);
-        return if data.is_empty() {
-            Err(format!("Text '{}' produced no particles", text))
-        } else {
-            Ok(data)
-        };
+        return if data.is_empty() { Err(format!("Text '{}' produced no particles", text)) } else { Ok(data) };
     }
 
     if def.source == "snapshot" {
@@ -403,11 +380,7 @@ pub fn load_morph_target(
 
     if let Some(image_name) = def.source.strip_prefix("image:") {
         let image_path = assets_dir.join("images").join(image_name);
-        let sample_def = ImageSampleDef {
-            mode: "grid".to_string(),
-            threshold: 0.1,
-            scale: 1.0,
-        };
+        let sample_def = ImageSampleDef { mode: "grid".to_string(), threshold: 0.1, scale: 1.0 };
         return image_source::sample_image(&image_path, &sample_def, max_particles);
     }
 

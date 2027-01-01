@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/image_source.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use std::path::Path;
 
 use super::types::{ImageSampleDef, ParticleAux};
@@ -27,12 +30,8 @@ struct SamplePoint {
 /// Deterministic per-index jitter in [-1, 1] using LCG hash.
 fn grid_jitter(index: u32) -> (f32, f32) {
     // Two independent LCG steps seeded from index
-    let s0 = (index as u64)
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    let s1 = s0
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
+    let s0 = (index as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let s1 = s0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     // Map upper bits to [-1, 1]
     let jx = ((s0 >> 33) as f32 / (u32::MAX >> 1) as f32) * 2.0 - 1.0;
     let jy = ((s1 >> 33) as f32 / (u32::MAX >> 1) as f32) * 2.0 - 1.0;
@@ -83,11 +82,7 @@ fn bilinear_sample(img: &image::RgbaImage, fx: f32, fy: f32, w: u32, h: u32) -> 
 
 /// Sample pixels from an image into ParticleAux data.
 /// Returns aux data with home positions (clip space) and packed RGBA colors.
-pub fn sample_image(
-    path: &Path,
-    sample_def: &ImageSampleDef,
-    max_particles: u32,
-) -> Result<Vec<ParticleAux>, String> {
+pub fn sample_image(path: &Path, sample_def: &ImageSampleDef, max_particles: u32) -> Result<Vec<ParticleAux>, String> {
     let img = image::open(path).map_err(|e| format!("Failed to load image: {e}"))?;
 
     // Resize to cap dimensions while preserving aspect ratio
@@ -119,9 +114,7 @@ pub fn sample_image(
             let cy = if aspect > 1.0 { cy / aspect } else { cy };
             // Pack RGBA into f32 via bitcast
             let packed = pack_rgba(sp.r, sp.g, sp.b, sp.a);
-            ParticleAux {
-                home: [cx, cy, packed, sp.gradient],
-            }
+            ParticleAux { home: [cx, cy, packed, sp.gradient] }
         })
         .collect();
 
@@ -174,15 +167,7 @@ fn sample_grid(img: &image::RgbaImage, w: u32, h: u32, max_particles: u32) -> Ve
                 continue;
             }
 
-            samples.push(SamplePoint {
-                px: fx,
-                py: fy,
-                r,
-                g,
-                b,
-                a,
-                gradient: grad,
-            });
+            samples.push(SamplePoint { px: fx, py: fy, r, g, b, a, gradient: grad });
             index += 1;
         }
     }
@@ -190,13 +175,7 @@ fn sample_grid(img: &image::RgbaImage, w: u32, h: u32, max_particles: u32) -> Ve
 }
 
 /// Threshold sampling: pixels above brightness threshold.
-fn sample_threshold(
-    img: &image::RgbaImage,
-    w: u32,
-    h: u32,
-    threshold: f32,
-    max_particles: u32,
-) -> Vec<SamplePoint> {
+fn sample_threshold(img: &image::RgbaImage, w: u32, h: u32, threshold: f32, max_particles: u32) -> Vec<SamplePoint> {
     let mut candidates = Vec::new();
 
     for y in 0..h {
@@ -205,9 +184,7 @@ fn sample_threshold(
             if pixel[3] < 10 {
                 continue;
             }
-            let brightness =
-                (pixel[0] as f32 * 0.299 + pixel[1] as f32 * 0.587 + pixel[2] as f32 * 0.114)
-                    / 255.0;
+            let brightness = (pixel[0] as f32 * 0.299 + pixel[1] as f32 * 0.587 + pixel[2] as f32 * 0.114) / 255.0;
             if brightness > threshold {
                 let grad = gradient_at(img, x, y, w, h);
                 candidates.push(SamplePoint {
@@ -226,11 +203,7 @@ fn sample_threshold(
     // Subsample if too many
     if candidates.len() > max_particles as usize {
         let step = candidates.len() / max_particles as usize;
-        candidates
-            .into_iter()
-            .step_by(step.max(1))
-            .take(max_particles as usize)
-            .collect()
+        candidates.into_iter().step_by(step.max(1)).take(max_particles as usize).collect()
     } else {
         candidates
     }
@@ -334,9 +307,7 @@ pub fn sample_rgba_buffer(
             let cx = if aspect > 1.0 { cx } else { cx * aspect };
             let cy = if aspect > 1.0 { cy / aspect } else { cy };
             let packed = pack_rgba(sp.r, sp.g, sp.b, sp.a);
-            ParticleAux {
-                home: [cx, cy, packed, sp.gradient],
-            }
+            ParticleAux { home: [cx, cy, packed, sp.gradient] }
         })
         .collect()
 }
@@ -346,4 +317,3 @@ fn pack_rgba(r: u8, g: u8, b: u8, a: u8) -> f32 {
     let packed = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | ((a as u32) << 24);
     f32::from_bits(packed)
 }
-

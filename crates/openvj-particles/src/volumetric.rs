@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/volumetric.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 //! Volumetric Mode (R3) — particle density ray marching.
 //!
 //! Renders any particle effect as continuous fog/nebula instead of discrete
@@ -25,11 +28,10 @@
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, BufferBindingType, ColorTargetState, CommandEncoder,
-    ComputePipeline, Device, FragmentState, PipelineCompilationOptions, PipelineLayoutDescriptor,
-    PrimitiveState, Queue, RenderPipeline, ShaderStages, StorageTextureAccess, TextureFormat,
-    TextureSampleType, TextureView, TextureViewDimension, VertexState,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+    BindingType, BufferBindingType, ColorTargetState, CommandEncoder, ComputePipeline, Device, FragmentState,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPipeline, ShaderStages,
+    StorageTextureAccess, TextureFormat, TextureSampleType, TextureView, TextureViewDimension, VertexState,
 };
 
 /// Fixed voxel grid resolution (64^3). Kept constant so the buffers/texture are
@@ -71,8 +73,8 @@ pub struct VolumetricUniforms {
     pub beat_phase: f32,
     pub dominant_chroma: f32,
     pub density_gain: f32,
-    pub env_shape: u32,  // 0 = cube envelope (R3 default), 1 = spherical, 2 = tube
-    pub jitter_amp: f32, // 0 = centered half-step start (R3 default), 1 = full jitter
+    pub env_shape: u32,     // 0 = cube envelope (R3 default), 1 = spherical, 2 = tube
+    pub jitter_amp: f32,    // 0 = centered half-step start (R3 default), 1 = full jitter
     pub age_influence: f32, // Lattice age → hue tint; 0 = off (R3 default)
     /// 0 = orbit at the origin (R3 / Lattice), 1 = flythrough inside the volume
     /// (Helix). Mode 1 reinterprets `cam_yaw`/`cam_pitch` as a look direction
@@ -282,11 +284,7 @@ impl VolumetricRenderer {
         // --- Density 3D texture (r32float, storage + sampled) ---
         let density_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("volumetric-density"),
-            size: wgpu::Extent3d {
-                width: grid_res,
-                height: grid_res,
-                depth_or_array_layers: grid_res,
-            },
+            size: wgpu::Extent3d { width: grid_res, height: grid_res, depth_or_array_layers: grid_res },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
@@ -333,26 +331,11 @@ impl VolumetricRenderer {
                 label: Some("vol-scatter-bg"),
                 layout: &scatter_bgl,
                 entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: pos_life_buffers[idx].as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: alive_index_buffers[idx].as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: counter_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: uniform_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 4,
-                        resource: voxel_buffer.as_entire_binding(),
-                    },
+                    BindGroupEntry { binding: 0, resource: pos_life_buffers[idx].as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: alive_index_buffers[idx].as_entire_binding() },
+                    BindGroupEntry { binding: 2, resource: counter_buffer.as_entire_binding() },
+                    BindGroupEntry { binding: 3, resource: uniform_buffer.as_entire_binding() },
+                    BindGroupEntry { binding: 4, resource: voxel_buffer.as_entire_binding() },
                 ],
             })
         });
@@ -377,18 +360,9 @@ impl VolumetricRenderer {
             label: Some("vol-resolve-bg"),
             layout: &resolve_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: voxel_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&density_view),
-                },
+                BindGroupEntry { binding: 0, resource: voxel_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&density_view) },
             ],
         });
 
@@ -478,15 +452,12 @@ impl VolumetricRenderer {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.raymarch_pipeline);
         pass.set_bind_group(0, &self.raymarch_bind_group, &[]);
@@ -526,11 +497,7 @@ pub(crate) fn uniform_entry(binding: u32, visibility: ShaderStages) -> BindGroup
     BindGroupLayoutEntry {
         binding,
         visibility,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     }
 }
@@ -682,10 +649,7 @@ pub(crate) fn create_raymarch(
             })],
             compilation_options: PipelineCompilationOptions::default(),
         }),
-        primitive: PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
+        primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
@@ -695,20 +659,10 @@ pub(crate) fn create_raymarch(
         label: Some("vol-raymarch-bg"),
         layout: &raymarch_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(density_view),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(aux_view),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(density_view) },
+            BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(aux_view) },
         ],
     });
     (raymarch_pipeline, raymarch_bind_group)
 }
-

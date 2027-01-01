@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/half.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 //! Minimal f32 → IEEE-754 half-precision (f16) conversion, shared by the GPU texture
 //! uploaders that target `*16Float` formats (`particle::flow_field`, `audio_textures`).
 //! Kept dependency-free (no `half` crate) to match the rest of the codebase.

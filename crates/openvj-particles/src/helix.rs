@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/helix.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 //! Helix (V22) — the recent audio history swept into a twisting ribbon you fly
 //! along, rendered as volumetric density.
 //!
@@ -23,14 +26,14 @@
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor, CommandEncoder,
-    ComputePipeline, Device, Queue, RenderPipeline, ShaderStages, TextureFormat, TextureView,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor, CommandEncoder, ComputePipeline, Device,
+    Queue, RenderPipeline, ShaderStages, TextureFormat, TextureView,
 };
 
 use crate::audio::features::AudioFeatures;
 use crate::volumetric::{
-    VolumetricParams, VolumetricUniforms, create_compute_pipeline, create_raymarch,
-    storage_ro_entry, storage_texture_3d_entry, uniform_entry,
+    VolumetricParams, VolumetricUniforms, create_compute_pipeline, create_raymarch, storage_ro_entry,
+    storage_texture_3d_entry, uniform_entry,
 };
 
 /// `@workgroup_size(4,4,4)` — a 4^3 block of voxels per workgroup.
@@ -55,10 +58,7 @@ pub fn clamp_slice_count(n: u32) -> u32 {
 pub const GRID_RES_CHOICES: [u32; 4] = [32, 64, 128, 256];
 
 pub fn clamp_grid_res(g: u32) -> u32 {
-    *GRID_RES_CHOICES
-        .iter()
-        .min_by_key(|c| c.abs_diff(g))
-        .unwrap_or(&DEFAULT_GRID_RES)
+    *GRID_RES_CHOICES.iter().min_by_key(|c| c.abs_diff(g)).unwrap_or(&DEFAULT_GRID_RES)
 }
 
 // --- GPU blocks ---------------------------------------------------------------
@@ -392,14 +392,7 @@ pub struct HelixHistory {
 impl HelixHistory {
     pub fn new(slice_count: u32) -> Self {
         let n = clamp_slice_count(slice_count) as usize;
-        Self {
-            slices: vec![HelixSlice::default(); n],
-            head: 0,
-            accum: 0.0,
-            twist: 0.0,
-            wander_phase: 0.0,
-            pushed: 0,
-        }
+        Self { slices: vec![HelixSlice::default(); n], head: 0, accum: 0.0, twist: 0.0, wander_phase: 0.0, pushed: 0 }
     }
 
     pub fn head(&self) -> u32 {
@@ -544,23 +537,14 @@ pub struct HelixSim {
 }
 
 impl HelixSim {
-    pub fn new(
-        device: &Device,
-        hdr_format: TextureFormat,
-        grid_res: u32,
-        slice_count: u32,
-    ) -> Self {
+    pub fn new(device: &Device, hdr_format: TextureFormat, grid_res: u32, slice_count: u32) -> Self {
         let grid_res = clamp_grid_res(grid_res);
         let slice_count = clamp_slice_count(slice_count);
 
         let make_volume = |label: &str| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d {
-                    width: grid_res,
-                    height: grid_res,
-                    depth_or_array_layers: grid_res,
-                },
+                size: wgpu::Extent3d { width: grid_res, height: grid_res, depth_or_array_layers: grid_res },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D3,
@@ -614,33 +598,16 @@ impl HelixSim {
             label: Some("helix-sweep-bg"),
             layout: &sweep_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: sweep_uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: slice_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&density_view),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&aux_view),
-                },
+                BindGroupEntry { binding: 0, resource: sweep_uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: slice_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&density_view) },
+                BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&aux_view) },
             ],
         });
 
         // --- Ray march (shared R3 pipeline over the Helix density + hue aux) ---
-        let (raymarch_pipeline, raymarch_bind_group) = create_raymarch(
-            device,
-            hdr_format,
-            &render_uniform_buffer,
-            &density_view,
-            &aux_view,
-        );
+        let (raymarch_pipeline, raymarch_bind_group) =
+            create_raymarch(device, hdr_format, &render_uniform_buffer, &density_view, &aux_view);
 
         log::info!("Helix sim initialized ({grid_res}^3, {slice_count} slices)");
 
@@ -699,10 +666,8 @@ impl HelixSim {
     /// Rebuild the whole density + aux volume from the current history ring.
     pub fn sweep(&self, encoder: &mut CommandEncoder) {
         let g = self.grid_res.div_ceil(HELIX_WORKGROUP);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("helix-sweep"),
-            timestamp_writes: None,
-        });
+        let mut pass = encoder
+            .begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("helix-sweep"), timestamp_writes: None });
         pass.set_pipeline(&self.sweep_pipeline);
         pass.set_bind_group(0, &self.sweep_bind_group, &[]);
         pass.dispatch_workgroups(g, g, g);
@@ -715,19 +680,15 @@ impl HelixSim {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.raymarch_pipeline);
         pass.set_bind_group(0, &self.raymarch_bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
 }
-

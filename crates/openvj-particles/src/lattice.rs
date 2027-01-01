@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/lattice.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 //! Lattice — 3D cellular automata in the volumetric density field (flagship).
 //!
 //! A voxel grid of cells (dead / alive / dying) evolves by 3D totalistic rules
@@ -24,13 +27,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor, CommandEncoder,
-    ComputePipeline, Device, Queue, RenderPipeline, ShaderStages, TextureFormat, TextureView,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor, CommandEncoder, ComputePipeline, Device,
+    Queue, RenderPipeline, ShaderStages, TextureFormat, TextureView,
 };
 
 use crate::volumetric::{
-    VolumetricParams, VolumetricUniforms, create_compute_pipeline, create_raymarch,
-    storage_ro_entry, storage_rw_entry, storage_texture_3d_rw_entry, uniform_entry,
+    VolumetricParams, VolumetricUniforms, create_compute_pipeline, create_raymarch, storage_ro_entry, storage_rw_entry,
+    storage_texture_3d_rw_entry, uniform_entry,
 };
 
 /// Compile-time concatenation of the shared `LatticeUniforms` preamble
@@ -75,10 +78,7 @@ pub const DEFAULT_PRESET: u32 = 2;
 
 /// Snap an arbitrary value to the nearest allowed grid resolution.
 pub fn clamp_grid_res(r: u32) -> u32 {
-    *GRID_RES_CHOICES
-        .iter()
-        .min_by_key(|&&c| c.abs_diff(r))
-        .unwrap_or(&DEFAULT_GRID_RES)
+    *GRID_RES_CHOICES.iter().min_by_key(|&&c| c.abs_diff(r)).unwrap_or(&DEFAULT_GRID_RES)
 }
 
 // --- Rule notation -> 27-bit masks -------------------------------------------
@@ -131,10 +131,7 @@ pub fn parse_rule(rule: &str) -> (u32, u32, u32, u32) {
             birth = parse_counts(rest);
         } else if p.eq_ignore_ascii_case("M") {
             nbhd = 0;
-        } else if p.eq_ignore_ascii_case("VN")
-            || p.eq_ignore_ascii_case("N")
-            || p.eq_ignore_ascii_case("V")
-        {
+        } else if p.eq_ignore_ascii_case("VN") || p.eq_ignore_ascii_case("N") || p.eq_ignore_ascii_case("V") {
             nbhd = 1;
         } else if let Ok(n) = p.parse::<u32>() {
             states = n.clamp(2, 20);
@@ -155,11 +152,7 @@ fn dilate_mask(mask: u32, steps: u32) -> u32 {
 
 /// Audio energy -> dilation steps (0 / 1 / 2).
 fn dilate_steps(energy: f32) -> u32 {
-    if energy > 0.66 {
-        2
-    } else {
-        u32::from(energy > 0.33)
-    }
+    if energy > 0.66 { 2 } else { u32::from(energy > 0.33) }
 }
 
 /// Max CA generations run in a single frame (backstop against a frame hitch
@@ -195,11 +188,7 @@ pub fn lattice_stagnation_tick(frac: f32, stagnant_secs: f32, dt: f32) -> (bool,
         return (false, 0.0);
     }
     let secs = stagnant_secs + dt.max(0.0);
-    if secs >= LATTICE_RESEED_DWELL_SECS {
-        (true, 0.0)
-    } else {
-        (false, secs)
-    }
+    if secs >= LATTICE_RESEED_DWELL_SECS { (true, 0.0) } else { (false, secs) }
 }
 
 /// Drain a fractional generations-per-second accumulator into an integer step
@@ -207,13 +196,7 @@ pub fn lattice_stagnation_tick(frac: f32, stagnant_secs: f32, dt: f32) -> (bool,
 /// the rate between `bass_floor * gen_per_sec` (silence) and `gen_per_sec` (full
 /// bass). Steps are capped at [`LATTICE_MAX_STEPS_PER_FRAME`]; any backlog beyond
 /// one generation is dropped so a long frame doesn't burst-simulate.
-pub fn lattice_step_budget(
-    accum: f32,
-    gen_per_sec: f32,
-    bass_floor: f32,
-    bass: f32,
-    dt: f32,
-) -> (u32, f32) {
+pub fn lattice_step_budget(accum: f32, gen_per_sec: f32, bass_floor: f32, bass: f32, dt: f32) -> (u32, f32) {
     let floor = bass_floor.clamp(0.0, 1.0);
     let drive = floor + (1.0 - floor) * bass.clamp(0.0, 1.0);
     let acc = accum.max(0.0) + gen_per_sec.max(0.0) * drive * dt.max(0.0);
@@ -314,11 +297,7 @@ impl Default for LatticeParams {
             // Lattice's density is a raw CA field (no scatter/resolve softening),
             // so it drives the marcher with a spherical envelope + ray jitter that
             // R3 leaves off by default.
-            render: VolumetricParams {
-                env_shape: 1,
-                jitter_amp: 1.0,
-                ..VolumetricParams::default()
-            },
+            render: VolumetricParams { env_shape: 1, jitter_amp: 1.0, ..VolumetricParams::default() },
             grid_res: DEFAULT_GRID_RES,
             rule_preset: DEFAULT_PRESET,
             manual_masks: false,
@@ -561,9 +540,8 @@ impl From<&LatticeDef> for LatticeParams {
             if !def.rule.trim().is_empty() {
                 let (b, s, st, nb) = parse_rule(&def.rule);
                 (b, s, st, nb, DEFAULT_PRESET, true)
-            } else if let Some(idx) = PRESET_RULES
-                .iter()
-                .position(|(name, _)| name.eq_ignore_ascii_case(def.preset.trim()))
+            } else if let Some(idx) =
+                PRESET_RULES.iter().position(|(name, _)| name.eq_ignore_ascii_case(def.preset.trim()))
             {
                 let (b, s, st, nb) = parse_rule(PRESET_RULES[idx].1);
                 (b, s, st, nb, idx as u32, false)
@@ -644,7 +622,7 @@ pub struct LatticeSim {
     #[allow(dead_code)]
     age_texture: wgpu::Texture,
 
-    ca_uniform_buffer: wgpu::Buffer, // LatticeUniforms (seed + step + display)
+    ca_uniform_buffer: wgpu::Buffer,     // LatticeUniforms (seed + step + display)
     render_uniform_buffer: wgpu::Buffer, // VolumetricUniforms (marcher)
 
     seed_pipeline: ComputePipeline,
@@ -677,11 +655,7 @@ impl LatticeSim {
         // Density 3D texture (r32float, storage-written + sampled).
         let density_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("lattice-density"),
-            size: wgpu::Extent3d {
-                width: grid_res,
-                height: grid_res,
-                depth_or_array_layers: grid_res,
-            },
+            size: wgpu::Extent3d { width: grid_res, height: grid_res, depth_or_array_layers: grid_res },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
@@ -694,11 +668,7 @@ impl LatticeSim {
         // Age volume (normalised generations-since-birth), written alongside density.
         let age_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("lattice-age"),
-            size: wgpu::Extent3d {
-                width: grid_res,
-                height: grid_res,
-                depth_or_array_layers: grid_res,
-            },
+            size: wgpu::Extent3d { width: grid_res, height: grid_res, depth_or_array_layers: grid_res },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
@@ -711,11 +681,7 @@ impl LatticeSim {
         // Ping-pong CA state buffers.
         let state_buffers = std::array::from_fn(|i| {
             device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(if i == 0 {
-                    "lattice-state-a"
-                } else {
-                    "lattice-state-b"
-                }),
+                label: Some(if i == 0 { "lattice-state-a" } else { "lattice-state-b" }),
                 size: cell_count * 4,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -739,9 +705,7 @@ impl LatticeSim {
         let population_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("lattice-population"),
             size: 4,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let population_readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -759,26 +723,15 @@ impl LatticeSim {
                 storage_rw_entry(1), // state_out
             ],
         });
-        let seed_pipeline = create_compute_pipeline(
-            device,
-            "lattice-seed",
-            lattice_shader!("lattice_seed.wgsl"),
-            "cs_seed",
-            &seed_bgl,
-        );
+        let seed_pipeline =
+            create_compute_pipeline(device, "lattice-seed", lattice_shader!("lattice_seed.wgsl"), "cs_seed", &seed_bgl);
         let seed_bind_groups = std::array::from_fn(|i| {
             device.create_bind_group(&BindGroupDescriptor {
                 label: Some("lattice-seed-bg"),
                 layout: &seed_bgl,
                 entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: ca_uniform_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: state_buffers[i].as_entire_binding(),
-                    },
+                    BindGroupEntry { binding: 0, resource: ca_uniform_buffer.as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: state_buffers[i].as_entire_binding() },
                 ],
             })
         });
@@ -792,31 +745,17 @@ impl LatticeSim {
                 storage_rw_entry(2), // state_out
             ],
         });
-        let step_pipeline = create_compute_pipeline(
-            device,
-            "lattice-step",
-            lattice_shader!("lattice_step.wgsl"),
-            "cs_step",
-            &step_bgl,
-        );
+        let step_pipeline =
+            create_compute_pipeline(device, "lattice-step", lattice_shader!("lattice_step.wgsl"), "cs_step", &step_bgl);
         let step_bind_groups = std::array::from_fn(|i| {
             let (in_idx, out_idx) = (i, 1 - i);
             device.create_bind_group(&BindGroupDescriptor {
                 label: Some("lattice-step-bg"),
                 layout: &step_bgl,
                 entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: ca_uniform_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: state_buffers[in_idx].as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: state_buffers[out_idx].as_entire_binding(),
-                    },
+                    BindGroupEntry { binding: 0, resource: ca_uniform_buffer.as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: state_buffers[in_idx].as_entire_binding() },
+                    BindGroupEntry { binding: 2, resource: state_buffers[out_idx].as_entire_binding() },
                 ],
             })
         });
@@ -844,38 +783,18 @@ impl LatticeSim {
                 label: Some("lattice-display-bg"),
                 layout: &display_bgl,
                 entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: ca_uniform_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: state_buffers[i].as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&density_view),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&age_view),
-                    },
-                    BindGroupEntry {
-                        binding: 4,
-                        resource: population_buffer.as_entire_binding(),
-                    },
+                    BindGroupEntry { binding: 0, resource: ca_uniform_buffer.as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: state_buffers[i].as_entire_binding() },
+                    BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&density_view) },
+                    BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&age_view) },
+                    BindGroupEntry { binding: 4, resource: population_buffer.as_entire_binding() },
                 ],
             })
         });
 
         // --- Ray march (shared R3 pipeline over the Lattice density + age aux) ---
-        let (raymarch_pipeline, raymarch_bind_group) = create_raymarch(
-            device,
-            hdr_format,
-            &render_uniform_buffer,
-            &density_view,
-            &age_view,
-        );
+        let (raymarch_pipeline, raymarch_bind_group) =
+            create_raymarch(device, hdr_format, &render_uniform_buffer, &density_view, &age_view);
 
         log::info!("Lattice sim initialized ({grid_res}^3)");
 
@@ -926,10 +845,8 @@ impl LatticeSim {
     /// Seed / re-initialise the CURRENT state buffer + density (init or reseed).
     pub fn seed(&self, encoder: &mut CommandEncoder) {
         let g = self.grid_res.div_ceil(LATTICE_WORKGROUP);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("lattice-seed"),
-            timestamp_writes: None,
-        });
+        let mut pass = encoder
+            .begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("lattice-seed"), timestamp_writes: None });
         pass.set_pipeline(&self.seed_pipeline);
         pass.set_bind_group(0, &self.seed_bind_groups[self.current.get()], &[]);
         pass.dispatch_workgroups(g, g, g);
@@ -970,13 +887,7 @@ impl LatticeSim {
         // Stage the population for readback (skip while a previous map is pending —
         // copying into a mapped buffer would be a submit error).
         if !self.pop_map_pending.load(Ordering::Relaxed) {
-            encoder.copy_buffer_to_buffer(
-                &self.population_buffer,
-                0,
-                &self.population_readback,
-                0,
-                4,
-            );
+            encoder.copy_buffer_to_buffer(&self.population_buffer, 0, &self.population_readback, 0, 4);
         }
     }
 
@@ -989,15 +900,13 @@ impl LatticeSim {
         self.pop_map_pending.store(true, Ordering::Release);
         let pending = self.pop_map_pending.clone();
         let ready = self.pop_map_ready.clone();
-        self.population_readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                if result.is_ok() {
-                    ready.store(true, Ordering::Release);
-                } else {
-                    pending.store(false, Ordering::Release);
-                }
-            });
+        self.population_readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            if result.is_ok() {
+                ready.store(true, Ordering::Release);
+            } else {
+                pending.store(false, Ordering::Release);
+            }
+        });
     }
 
     /// Poll the population readback. Returns the live-cell count if the map
@@ -1031,19 +940,15 @@ impl LatticeSim {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.raymarch_pipeline);
         pass.set_bind_group(0, &self.raymarch_bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
 }
-

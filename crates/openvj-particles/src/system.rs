@@ -1,9 +1,11 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/system.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, BufferBindingType, ColorTargetState,
-    CommandEncoder, ComputePipeline, Device, FragmentState, PipelineCompilationOptions,
-    PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPipeline, ShaderStages, TextureFormat,
-    TextureView, VertexState,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+    BindingResource, BindingType, BufferBindingType, ColorTargetState, CommandEncoder, ComputePipeline, Device,
+    FragmentState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPipeline,
+    ShaderStages, TextureFormat, TextureView, VertexState,
 };
 
 use super::compute_raster::ComputeRasterizer;
@@ -12,9 +14,8 @@ use super::obstacle::ObstacleTexture;
 use super::spatial_hash::{SpatialHashGrid, SpatialHashMode, patch_sim_grid_constants};
 use super::sprite::SpriteAtlas;
 use super::types::{
-    ImageSampleDef, ModelSampleDef, ObstacleSource, ParticleAux, ParticleBlend, ParticleDef,
-    ParticleRenderMode, ParticleRenderUniforms, ParticleUniforms, RDUniforms, SourceTransition,
-    TrailFieldUniforms,
+    ImageSampleDef, ModelSampleDef, ParticleAux, ParticleBlend, ParticleDef, ParticleRenderMode,
+    ParticleRenderUniforms, ParticleUniforms, RDUniforms, TrailFieldUniforms,
 };
 use crate::helix::{HelixHistory, HelixParams, HelixSim};
 use crate::lattice::{LatticeParams, LatticeSim, LatticeUniforms, lattice_step_budget};
@@ -124,6 +125,7 @@ pub struct ParticleSystem {
     // Render (alpha blend — for non-glowing sprites)
     render_pipeline_alpha: RenderPipeline,
     render_bind_groups: [BindGroup; 2],
+    #[allow(dead_code)]
     render_bgl: BindGroupLayout,
     // Sprite texture bind group (bind group 1)
     sprite_bind_group: BindGroup,
@@ -132,9 +134,10 @@ pub struct ParticleSystem {
     /// Active blend mode.
     pub blend_mode: ParticleBlend,
 
-
     // Flow field + obstacle (group 1 for compute)
+    #[allow(dead_code)]
     flow_field: FlowFieldTexture,
+    #[allow(dead_code)]
     obstacle: ObstacleTexture,
     flow_field_bgl: BindGroupLayout,
     flow_field_bind_group: BindGroup,
@@ -150,13 +153,14 @@ pub struct ParticleSystem {
     /// layout satisfied; `water_tex` reads 0 ⇒ collision unchanged).
     #[allow(dead_code)]
     water_placeholder: wgpu::Texture,
+    #[allow(dead_code)]
     water_placeholder_view: wgpu::TextureView,
 
     /// 1×1 zero velocity texture bound when no fluid sim is active.
     #[allow(dead_code)]
     fluid_placeholder: wgpu::Texture,
+    #[allow(dead_code)]
     fluid_placeholder_view: wgpu::TextureView,
-
 
     // Trail rendering
     trail_buffer: Option<wgpu::Buffer>,
@@ -251,7 +255,6 @@ pub struct ParticleSystem {
     // Compute rasterizer (atomic framebuffer for sub-pixel particles)
     compute_raster: Option<ComputeRasterizer>,
 
-
     // Volumetric mode (R3): particle density 3D ray marching. Lazily built on
     // first enable (see `init_volumetric`); replaces the particle render when on.
     volumetric: Option<VolumetricRenderer>,
@@ -314,7 +317,6 @@ pub struct ParticleSystem {
     wboit_composite_pipeline: Option<RenderPipeline>,
     wboit_composite_bind_group: Option<BindGroup>,
     wboit_composite_bgl: Option<BindGroupLayout>,
-
 
     // Symbiosis (particle-life) force matrix state
     pub symbiosis_state: Option<super::symbiosis::SymbiosisState>,
@@ -391,17 +393,13 @@ impl ParticleSystem {
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label_a),
                     size: component_size,
-                    usage: wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label_b),
                     size: component_size,
-                    usage: wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 }),
             ]
@@ -412,15 +410,9 @@ impl ParticleSystem {
         let flags_buffers = create_component_buffers("flags-a", "flags-b");
 
         // GPU-side zero-init — avoids allocating 2×buffer_size on CPU (128MB+ at 1M particles)
-        let mut init_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("particle-init-clear"),
-        });
-        for buf in [
-            &pos_life_buffers,
-            &vel_size_buffers,
-            &color_buffers,
-            &flags_buffers,
-        ] {
+        let mut init_encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("particle-init-clear") });
+        for buf in [&pos_life_buffers, &vel_size_buffers, &color_buffers, &flags_buffers] {
             init_encoder.clear_buffer(&buf[0], 0, None);
             init_encoder.clear_buffer(&buf[1], 0, None);
         }
@@ -432,9 +424,7 @@ impl ParticleSystem {
         let counter_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle-counters"),
             size: 16,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -469,38 +459,24 @@ impl ParticleSystem {
         let indirect_args_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle-indirect-args"),
             size: 16,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // Initialize with zero instances
-        queue.write_buffer(
-            &indirect_args_buffer,
-            0,
-            bytemuck::cast_slice(&[6u32, 0, 0, 0]),
-        );
+        queue.write_buffer(&indirect_args_buffer, 0, bytemuck::cast_slice(&[6u32, 0, 0, 0]));
 
         // Auxiliary buffer (home positions for image decomposition)
         // Pre-allocate at max_particles size so updates can use write_buffer without
         // recreating the buffer or bind groups (enables per-frame video source updates).
         // Morph effects use 4x stride (4 targets per particle interleaved).
-        let aux_multiplier = if def.morph {
-            super::morph::MORPH_MAX_TARGETS as usize
-        } else {
-            1
-        };
-        let aux_size =
-            (std::mem::size_of::<ParticleAux>() * max_particles as usize * aux_multiplier).max(16)
-                as u64;
+        let aux_multiplier = if def.morph { super::morph::MORPH_MAX_TARGETS as usize } else { 1 };
+        let aux_size = (std::mem::size_of::<ParticleAux>() * max_particles as usize * aux_multiplier).max(16) as u64;
         let aux_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle-aux"),
             size: aux_size,
             // COPY_SRC so the buffer can be read back — the stale-tail regression
             // (see update_aux_in_place) is only observable by inspecting it.
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -657,10 +633,8 @@ impl ParticleSystem {
         );
 
         // Empty BGL + bind group for padding contiguous bind group indices
-        let empty_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("empty-bgl"),
-            entries: &[],
-        });
+        let empty_bgl =
+            device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("empty-bgl"), entries: &[] });
         let empty_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("empty-bg"),
             layout: &empty_bgl,
@@ -697,18 +671,13 @@ impl ParticleSystem {
         let trail_compute_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("particle-trail-compute-bg-dummy"),
             layout: &trail_compute_bgl,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: dummy_trail_buffer.as_entire_binding(),
-            }],
+            entries: &[BindGroupEntry { binding: 0, resource: dummy_trail_buffer.as_entire_binding() }],
         });
 
         // Create spatial hash before pipeline if interaction is enabled,
         // so the query BGL is included in the initial compute pipeline layout.
         // `interaction_3d` implies `interaction`, whatever the caller passed.
-        let hash_mode = def
-            .spatial_hash_mode()
-            .or(interaction.then_some(SpatialHashMode::Planar));
+        let hash_mode = def.spatial_hash_mode().or(interaction.then_some(SpatialHashMode::Planar));
         if hash_mode == Some(SpatialHashMode::Volume) && def.emitter.radius <= 0.001 {
             log::warn!(
                 "interaction_3d with emitter.radius {}: the 3D hash spans +-emitter_radius, so every particle lands in the edge cells and the neighbor scan goes quadratic; set the volume's half extent",
@@ -716,14 +685,7 @@ impl ParticleSystem {
             );
         }
         let spatial_hash = hash_mode.map(|mode| {
-            SpatialHashGrid::new(
-                device,
-                max_particles,
-                def.grid_max,
-                mode,
-                &pos_life_buffers,
-                &uniform_buffer,
-            )
+            SpatialHashGrid::new(device, max_particles, def.grid_max, mode, &pos_life_buffers, &uniform_buffer)
         });
         // A 3D sim's SH_GRID_D must match the grid just built (see
         // `patch_sim_grid_d`); 2D sources pass through untouched.
@@ -771,11 +733,7 @@ impl ParticleSystem {
         // 4=R-D. Group 2 is ALWAYS present now — splat {0,1,2} or the trail
         // layout {0} — so binding 0 is there whatever the sim does (#1921), and
         // groups 3/4 need no contiguity padding for the group-2 slot.
-        let mut bgl_refs: Vec<&BindGroupLayout> = vec![
-            &compute_bgl,
-            &flow_field_bgl,
-            &trail_compute_bgl,
-        ];
+        let mut bgl_refs: Vec<&BindGroupLayout> = vec![&compute_bgl, &flow_field_bgl, &trail_compute_bgl];
         if let Some(ref sh) = spatial_hash {
             bgl_refs.push(&sh.query_bgl);
         } else if rd_particle_bgl.is_some() || trail_field_sim_bgl.is_some() {
@@ -898,8 +856,7 @@ impl ParticleSystem {
         let placeholder_sprite = super::sprite::create_placeholder_sprite(device, queue);
         let sprite_bind_group = create_sprite_bind_group(device, &sprite_bgl, &placeholder_sprite);
 
-        let render_source =
-            include_str!("../../../shaders/fosfora/shaders/builtin/particle_render.wgsl");
+        let render_source = include_str!("../../../shaders/fosfora/shaders/builtin/particle_render.wgsl");
         let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particle-render"),
             source: wgpu::ShaderSource::Wgsl(render_source.into()),
@@ -912,88 +869,80 @@ impl ParticleSystem {
         });
 
         // Additive blend (default: SrcAlpha + One)
-        let render_pipeline_additive =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("particle-render-additive"),
-                layout: Some(&render_pipeline_layout),
-                vertex: VertexState {
-                    module: &render_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
-                    compilation_options: PipelineCompilationOptions::default(),
-                },
-                fragment: Some(FragmentState {
-                    module: &render_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(ColorTargetState {
-                        format: hdr_format,
-                        blend: Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::SrcAlpha,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: PipelineCompilationOptions::default(),
-                }),
-                primitive: PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let render_pipeline_additive = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particle-render-additive"),
+            layout: Some(&render_pipeline_layout),
+            vertex: VertexState {
+                module: &render_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: PipelineCompilationOptions::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &render_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: PipelineCompilationOptions::default(),
+            }),
+            primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
 
         // Alpha blend (SrcAlpha + OneMinusSrcAlpha) for non-glowing sprites
-        let render_pipeline_alpha =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("particle-render-alpha"),
-                layout: Some(&render_pipeline_layout),
-                vertex: VertexState {
-                    module: &render_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
-                    compilation_options: PipelineCompilationOptions::default(),
-                },
-                fragment: Some(FragmentState {
-                    module: &render_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(ColorTargetState {
-                        format: hdr_format,
-                        blend: Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::SrcAlpha,
-                                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: PipelineCompilationOptions::default(),
-                }),
-                primitive: PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let render_pipeline_alpha = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particle-render-alpha"),
+            layout: Some(&render_pipeline_layout),
+            vertex: VertexState {
+                module: &render_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: PipelineCompilationOptions::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &render_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: PipelineCompilationOptions::default(),
+            }),
+            primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
 
         let blend_mode = def.blend;
 
@@ -1037,13 +986,7 @@ impl ParticleSystem {
             sort_passes,
             sort_n,
         ) = if depth_sort_enabled {
-            create_sort_resources(
-                device,
-                max_particles,
-                &counter_buffer,
-                &vel_size_buffers,
-                &alive_index_buffers,
-            )
+            create_sort_resources(device, max_particles, &counter_buffer, &vel_size_buffers, &alive_index_buffers)
         } else {
             (None, None, None, None, None, None, Vec::new(), 0)
         };
@@ -1052,9 +995,7 @@ impl ParticleSystem {
         let use_compute_raster = match def.render_mode {
             ParticleRenderMode::Compute => {
                 if def.blend == ParticleBlend::Wboit {
-                    log::warn!(
-                        "Compute rasterizer is incompatible with WBOIT blend — falling back to billboard"
-                    );
+                    log::warn!("Compute rasterizer is incompatible with WBOIT blend — falling back to billboard");
                     false
                 } else {
                     true
@@ -1106,16 +1047,7 @@ impl ParticleSystem {
         ) = if def.blend == ParticleBlend::Wboit && compute_raster.is_none() {
             let (at, av, rt, rv, rp, cp, cbg, cbgl) =
                 create_wboit_resources(device, hdr_format, 1920, 1080, &render_bgl, &sprite_bgl);
-            (
-                Some(at),
-                Some(av),
-                Some(rt),
-                Some(rv),
-                Some(rp),
-                Some(cp),
-                Some(cbg),
-                Some(cbgl),
-            )
+            (Some(at), Some(av), Some(rt), Some(rv), Some(rp), Some(cp), Some(cbg), Some(cbgl))
         } else {
             (None, None, None, None, None, None, None, None)
         };
@@ -1126,10 +1058,7 @@ impl ParticleSystem {
             // `zeroed()` would leave composite_gain at 0.0, which multiplies every
             // particle to black. Any frame rendered before the first
             // `update_composite_gain` must be a no-op correction, not a blackout.
-            render_uniforms: ParticleRenderUniforms {
-                composite_gain: 1.0,
-                ..bytemuck::Zeroable::zeroed()
-            },
+            render_uniforms: ParticleRenderUniforms { composite_gain: 1.0, ..bytemuck::Zeroable::zeroed() },
             alive_count: 0,
             pos_life_buffers,
             vel_size_buffers,
@@ -1236,21 +1165,10 @@ impl ParticleSystem {
             lattice_orbit_phase: 0.0,
             // Lattice is effect-driven: a `particles.lattice` def block builds the
             // sim + turns it on (like reaction_diffusion / trail_field). No global toggle.
-            lattice: def
-                .lattice
-                .as_ref()
-                .map(|ld| LatticeSim::new(device, hdr_format, ld.grid_res)),
+            lattice: def.lattice.as_ref().map(|ld| LatticeSim::new(device, hdr_format, ld.grid_res)),
             lattice_enabled: def.lattice.is_some(),
-            lattice_params: def
-                .lattice
-                .as_ref()
-                .map(LatticeParams::from)
-                .unwrap_or_default(),
-            lattice_defaults: def
-                .lattice
-                .as_ref()
-                .map(LatticeParams::from)
-                .unwrap_or_default(),
+            lattice_params: def.lattice.as_ref().map(LatticeParams::from).unwrap_or_default(),
+            lattice_defaults: def.lattice.as_ref().map(LatticeParams::from).unwrap_or_default(),
             // Helix is effect-driven the same way: a `particles.helix` def block
             // builds the sim + turns it on. No global toggle.
             helix: def.helix.as_ref().map(|hd| {
@@ -1258,16 +1176,8 @@ impl ParticleSystem {
                 HelixSim::new(device, hdr_format, p.grid_res, p.slice_count)
             }),
             helix_enabled: def.helix.is_some(),
-            helix_params: def
-                .helix
-                .as_ref()
-                .map(HelixParams::from)
-                .unwrap_or_default(),
-            helix_defaults: def
-                .helix
-                .as_ref()
-                .map(HelixParams::from)
-                .unwrap_or_default(),
+            helix_params: def.helix.as_ref().map(HelixParams::from).unwrap_or_default(),
+            helix_defaults: def.helix.as_ref().map(HelixParams::from).unwrap_or_default(),
             helix_history: HelixHistory::new(
                 def.helix
                     .as_ref()
@@ -1288,16 +1198,8 @@ impl ParticleSystem {
             wboit_composite_pipeline,
             wboit_composite_bind_group,
             wboit_composite_bgl,
-            symbiosis_state: if def.symbiosis {
-                Some(super::symbiosis::SymbiosisState::new(4))
-            } else {
-                None
-            },
-            morph_state: if def.morph {
-                Some(super::morph::MorphState::new())
-            } else {
-                None
-            },
+            symbiosis_state: if def.symbiosis { Some(super::symbiosis::SymbiosisState::new(4)) } else { None },
+            morph_state: if def.morph { Some(super::morph::MorphState::new()) } else { None },
             emit_accumulator: 0.0,
             emit_rate: def.emit_rate,
             burst_on_beat: def.burst_on_beat,
@@ -1326,11 +1228,7 @@ impl ParticleSystem {
         // MUST mirror the builder in new() (same order, same padding) or a
         // recompile produces a layout the bind groups no longer match. Group 2
         // is always present: splat {0,1,2} or the trail layout {0}.
-        let mut layouts: Vec<&BindGroupLayout> = vec![
-            &self.compute_bgl,
-            &self.flow_field_bgl,
-            &self.trail_compute_bgl,
-        ];
+        let mut layouts: Vec<&BindGroupLayout> = vec![&self.compute_bgl, &self.flow_field_bgl, &self.trail_compute_bgl];
         if let Some(hash) = &self.spatial_hash {
             layouts.push(&hash.query_bgl);
         } else if self.rd_particle_bgl.is_some() || self.trail_field_sim_bgl.is_some() {
@@ -1356,19 +1254,14 @@ impl ParticleSystem {
 
     /// Get cloned bind group layouts for background compilation.
     pub fn cloned_compute_bind_group_layouts(&self) -> Vec<BindGroupLayout> {
-        self.compute_bind_group_layouts()
-            .into_iter()
-            .cloned()
-            .collect()
+        self.compute_bind_group_layouts().into_iter().cloned().collect()
     }
 
     /// The spatial hash grid this system built, as `((width, height), depth)`:
     /// the values a sim compiled for it must carry in `SH_GRID_W/H/D`. `None`
     /// without particle interaction.
     pub fn spatial_hash_dims(&self) -> Option<((u32, u32), u32)> {
-        self.spatial_hash
-            .as_ref()
-            .map(|h| (h.grid_wh(), h.grid_d()))
+        self.spatial_hash.as_ref().map(|h| (h.grid_wh(), h.grid_d()))
     }
 
     /// Swap in a pre-compiled compute pipeline (used after background compilation).
@@ -1443,10 +1336,8 @@ impl ParticleSystem {
         self.uniforms.initial_speed = m.initial_speed.unwrap_or(self.def.initial_speed);
         self.uniforms.initial_size = m.initial_size.unwrap_or(self.def.initial_size);
         self.uniforms.size_end = self.def.size_end;
-        self.uniforms.gravity = [
-            m.gravity_x.unwrap_or(self.def.gravity[0]),
-            m.gravity_y.unwrap_or(self.def.gravity[1]),
-        ];
+        self.uniforms.gravity =
+            [m.gravity_x.unwrap_or(self.def.gravity[0]), m.gravity_y.unwrap_or(self.def.gravity[1])];
         self.uniforms.drag = m.drag.unwrap_or(self.def.drag);
         self.uniforms.turbulence = m.turbulence.unwrap_or(self.def.turbulence);
         self.uniforms.attraction_point = [0.0, 0.0];
@@ -1654,11 +1545,9 @@ impl ParticleSystem {
         let workgroups = self.max_particles.div_ceil(WORKGROUP_SIZE);
 
         // 0a. Reaction-diffusion compute (if present) — step R-D before particles
-        if let (Some(rd_pipeline), Some(rd_bgs), Some(rd_ubuf)) = (
-            &self.rd_compute_pipeline,
-            &self.rd_compute_bgs,
-            &self.rd_uniform_buffer,
-        ) {
+        if let (Some(rd_pipeline), Some(rd_bgs), Some(rd_ubuf)) =
+            (&self.rd_compute_pipeline, &self.rd_compute_bgs, &self.rd_uniform_buffer)
+        {
             // Initialize R-D textures on first dispatch
             if !self.rd_initialized.get() {
                 self.init_rd_textures(queue);
@@ -1678,8 +1567,7 @@ impl ParticleSystem {
             // We subtract 0.003 margin to stay in the robust pattern zone.
             let f = (0.02 + p2 * 0.06 + self.uniforms.bass * 0.02).clamp(0.02, 0.07);
             let k_sn = f.sqrt() * 0.5 - f;
-            let k =
-                (0.05 + p3 * 0.02 + self.uniforms.mid * 0.01).clamp(0.05, (k_sn - 0.003).max(0.05));
+            let k = (0.05 + p3 * 0.02 + self.uniforms.mid * 0.01).clamp(0.05, (k_sn - 0.003).max(0.05));
             // Diffusion: Da/Db = 2:1 standard. CFL stability limit: D < 0.25
             let da = 0.2097;
             let db = (0.05 + p4 * 0.08 + self.uniforms.brilliance * 0.02).clamp(0.05, 0.15);
@@ -1700,10 +1588,8 @@ impl ParticleSystem {
             let wg_y = self.rd_grid_size.div_ceil(8);
 
             // Steps per frame, modulated by sim_speed param and beat
-            let steps = ((self.rd_steps_per_frame as f32
-                * (0.5 + p5)
-                * (1.0 + self.uniforms.beat * 1.0)) as u32)
-                .clamp(1, 32);
+            let steps =
+                ((self.rd_steps_per_frame as f32 * (0.5 + p5) * (1.0 + self.uniforms.beat * 1.0)) as u32).clamp(1, 32);
 
             for _step in 0..steps {
                 {
@@ -1723,11 +1609,9 @@ impl ParticleSystem {
         // 0a2. Trail-field diffuse + decay (physarum) — folds the previous frame's deposits into
         // the trail, blurs + decays, and clears the deposit buffer, then ping-pongs so the sim
         // senses the fresh field. Runs before the particle sim (like R-D).
-        if let (Some(pipeline), Some(bgs), Some(ubuf)) = (
-            &self.trail_field_diffuse_pipeline,
-            &self.trail_field_diffuse_bgs,
-            &self.trail_field_uniform,
-        ) {
+        if let (Some(pipeline), Some(bgs), Some(ubuf)) =
+            (&self.trail_field_diffuse_pipeline, &self.trail_field_diffuse_bgs, &self.trail_field_uniform)
+        {
             let tf_uniforms = TrailFieldUniforms {
                 grid_w: self.trail_field_grid,
                 grid_h: self.trail_field_grid,
@@ -1755,8 +1639,7 @@ impl ParticleSystem {
                 pass.dispatch_workgroups(wg, wg, 1);
             }
             // Flip ping-pong so the sim reads the freshly written field.
-            self.trail_field_current
-                .set(1 - self.trail_field_current.get());
+            self.trail_field_current.set(1 - self.trail_field_current.get());
         }
 
         // 0b. Spatial hash (if interaction enabled) — build before sim
@@ -1794,13 +1677,7 @@ impl ParticleSystem {
         }
 
         // 1b. Depth sort (if enabled): keygen then bitonic sort passes
-        if let (
-            Some(keygen_pipeline),
-            Some(keygen_bgs),
-            Some(sort_pl),
-            Some(sort_bgs),
-            Some(_params_buf),
-        ) = (
+        if let (Some(keygen_pipeline), Some(keygen_bgs), Some(sort_pl), Some(sort_bgs), Some(_params_buf)) = (
             &self.sort_keygen_pipeline,
             &self.sort_keygen_bind_groups,
             &self.sort_pipeline,
@@ -1851,10 +1728,9 @@ impl ParticleSystem {
         self.last_output.set(1 - self.current);
 
         // 3. Prepare trail indirect draw args (if trails active)
-        if let (Some(pipeline), Some(bg)) = (
-            &self.trail_prepare_indirect_pipeline,
-            &self.trail_prepare_indirect_bind_group,
-        ) {
+        if let (Some(pipeline), Some(bg)) =
+            (&self.trail_prepare_indirect_pipeline, &self.trail_prepare_indirect_bind_group)
+        {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("particle-trail-prepare-indirect"),
                 timestamp_writes: None,
@@ -1873,11 +1749,7 @@ impl ParticleSystem {
                 hx.upload_history(queue, &self.helix_history);
                 hx.upload_sweep_uniforms(
                     queue,
-                    &self.helix_params.build_uniforms(
-                        self.helix_history.head(),
-                        hx.slice_count(),
-                        self.uniforms.time,
-                    ),
+                    &self.helix_params.build_uniforms(self.helix_history.head(), hx.slice_count(), self.uniforms.time),
                 );
                 hx.upload_render_uniforms(queue, &self.build_helix_render_uniforms());
                 hx.sweep(encoder);
@@ -1891,8 +1763,7 @@ impl ParticleSystem {
                     self.lattice_needs_seed.set(false);
                     self.lattice_step_accum.set(0.0);
                     // Give the fresh seed room to grow before auto-reseed can fire.
-                    self.lattice_grace_secs
-                        .set(crate::lattice::LATTICE_RESEED_GRACE_SECS);
+                    self.lattice_grace_secs.set(crate::lattice::LATTICE_RESEED_GRACE_SECS);
                     self.lattice_stagnant_secs.set(0.0);
                 }
                 // Generation rate (gen/s) scaled by bass above a silence floor, drained
@@ -1933,10 +1804,7 @@ impl ParticleSystem {
 
         // 5. Copy counter buffer to staging for CPU readback (1-frame latency)
         // Skip if previous map is still pending (buffer would be mapped → submit error)
-        if !self
-            .counter_map_pending
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if !self.counter_map_pending.load(std::sync::atomic::Ordering::Relaxed) {
             encoder.copy_buffer_to_buffer(&self.counter_buffer, 0, &self.counter_readback, 0, 16);
         }
     }
@@ -1952,16 +1820,14 @@ impl ParticleSystem {
         self.counter_map_pending.store(true, Ordering::Release);
         let pending = self.counter_map_pending.clone();
         let ready = self.counter_map_ready.clone();
-        self.counter_readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                if result.is_ok() {
-                    ready.store(true, Ordering::Release);
-                } else {
-                    // Map failed — reset pending so we can retry next frame
-                    pending.store(false, Ordering::Release);
-                }
-            });
+        self.counter_readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            if result.is_ok() {
+                ready.store(true, Ordering::Release);
+            } else {
+                // Map failed — reset pending so we can retry next frame
+                pending.store(false, Ordering::Release);
+            }
+        });
     }
 
     /// Poll the counter readback. If the map completed, read alive count and unmap.
@@ -2018,22 +1884,12 @@ impl ParticleSystem {
 
         // Compute raster path: resolve atomic framebuffer to render target
         if let Some(ref cr) = self.compute_raster {
-            cr.render_resolve(
-                encoder,
-                queue,
-                target,
-                self.blend_mode,
-                self.render_uniforms.composite_gain,
-            );
+            cr.render_resolve(encoder, queue, target, self.blend_mode, self.render_uniforms.composite_gain);
             return;
         }
 
         // Upload render uniforms
-        queue.write_buffer(
-            &self.render_uniform_buffer,
-            0,
-            bytemuck::bytes_of(&self.render_uniforms),
-        );
+        queue.write_buffer(&self.render_uniform_buffer, 0, bytemuck::bytes_of(&self.render_uniforms));
 
         // The output buffer is the one we just wrote to in compute
         let output_idx = 1 - self.current;
@@ -2081,7 +1937,7 @@ impl ParticleSystem {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
-                multiview_mask: None,
+                    multiview_mask: None,
                 });
 
                 pass.set_pipeline(wboit_pipeline);
@@ -2098,15 +1954,12 @@ impl ParticleSystem {
                         view: target,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                     })],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
-                multiview_mask: None,
+                    multiview_mask: None,
                 });
 
                 pass.set_pipeline(composite_pipeline);
@@ -2130,15 +1983,13 @@ impl ParticleSystem {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
 
         // Render trails first (behind particles) if active
-        if let (Some(trail_pipeline), Some(trail_bgs), Some(trail_indirect)) = (
-            &self.trail_render_pipeline,
-            &self.trail_render_bind_groups,
-            &self.trail_indirect_args_buffer,
-        ) {
+        if let (Some(trail_pipeline), Some(trail_bgs), Some(trail_indirect)) =
+            (&self.trail_render_pipeline, &self.trail_render_bind_groups, &self.trail_indirect_args_buffer)
+        {
             pass.set_pipeline(trail_pipeline);
             pass.set_bind_group(0, &trail_bgs[output_idx], &[]);
             pass.draw_indirect(trail_indirect, 0);
@@ -2169,16 +2020,14 @@ impl ParticleSystem {
     /// Upload auxiliary data (home positions, packed colors) for image decomposition.
     /// Recreates aux buffer and compute bind groups.
     pub fn upload_aux_data(&mut self, device: &Device, queue: &Queue, data: &[ParticleAux]) {
-        let aux_size = (std::mem::size_of::<ParticleAux>()
-            * (data.len().max(self.max_particles as usize)).max(1)) as u64;
+        let aux_size =
+            (std::mem::size_of::<ParticleAux>() * (data.len().max(self.max_particles as usize)).max(1)) as u64;
         self.aux_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle-aux"),
             size: aux_size,
             // COPY_SRC so the buffer can be read back — the stale-tail regression
             // (see update_aux_in_place) is only observable by inspecting it.
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         if !data.is_empty() {
@@ -2253,18 +2102,6 @@ impl ParticleSystem {
         }
     }
 
-    /// Rebuild group 1 bind group (flow field + obstacle + water + fluid).
-    fn rebuild_flow_field_bind_group(&mut self, device: &Device) {
-        self.flow_field_bind_group = create_flow_field_bind_group(
-            device,
-            &self.flow_field_bgl,
-            &self.flow_field,
-            &self.obstacle,
-            &self.water_placeholder_view,
-            &self.fluid_placeholder_view,
-        );
-    }
-
     /// Set up spatial hash grid for particle-particle interaction.
     #[allow(dead_code)]
     pub fn setup_spatial_hash(&mut self, device: &Device) {
@@ -2272,9 +2109,7 @@ impl ParticleSystem {
             device,
             self.max_particles,
             self.def.grid_max,
-            self.def
-                .spatial_hash_mode()
-                .unwrap_or(SpatialHashMode::Planar),
+            self.def.spatial_hash_mode().unwrap_or(SpatialHashMode::Planar),
             &self.pos_life_buffers,
             &self.uniform_buffer,
         );
@@ -2310,10 +2145,7 @@ impl ParticleSystem {
         self.trail_compute_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("particle-trail-compute-bg-dummy"),
             layout: &self.trail_compute_bgl,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: self.dummy_trail_buffer.as_entire_binding(),
-            }],
+            entries: &[BindGroupEntry { binding: 0, resource: self.dummy_trail_buffer.as_entire_binding() }],
         });
     }
 
@@ -2333,13 +2165,7 @@ impl ParticleSystem {
         self.setup_trails(device, hdr_format, len, self.trail_width);
     }
 
-    pub fn setup_trails(
-        &mut self,
-        device: &Device,
-        hdr_format: TextureFormat,
-        trail_length: u32,
-        trail_width: f32,
-    ) {
+    pub fn setup_trails(&mut self, device: &Device, hdr_format: TextureFormat, trail_length: u32, trail_width: f32) {
         if trail_length < 2 {
             self.disable_trails(device);
             return;
@@ -2399,10 +2225,7 @@ impl ParticleSystem {
         let trail_compute_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("particle-trail-compute-bg"),
             layout: &self.trail_compute_bgl,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: trail_buffer.as_entire_binding(),
-            }],
+            entries: &[BindGroupEntry { binding: 0, resource: trail_buffer.as_entire_binding() }],
         });
 
         // Trail render bind group layout — SoA: 4 component buffers + uniforms + alive + trail
@@ -2455,8 +2278,7 @@ impl ParticleSystem {
         );
 
         // Trail render pipeline
-        let render_source =
-            include_str!("../../../shaders/fosfora/shaders/builtin/particle_render_trail.wgsl");
+        let render_source = include_str!("../../../shaders/fosfora/shaders/builtin/particle_render_trail.wgsl");
         let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particle-trail-render"),
             source: wgpu::ShaderSource::Wgsl(render_source.into()),
@@ -2468,46 +2290,42 @@ impl ParticleSystem {
             immediate_size: 0,
         });
 
-        let trail_render_pipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("particle-trail-render"),
-                layout: Some(&render_layout),
-                vertex: VertexState {
-                    module: &render_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
-                    compilation_options: PipelineCompilationOptions::default(),
-                },
-                fragment: Some(FragmentState {
-                    module: &render_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(ColorTargetState {
-                        format: hdr_format,
-                        blend: Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::SrcAlpha,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: PipelineCompilationOptions::default(),
-                }),
-                primitive: PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let trail_render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("particle-trail-render"),
+            layout: Some(&render_layout),
+            vertex: VertexState {
+                module: &render_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: PipelineCompilationOptions::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &render_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: PipelineCompilationOptions::default(),
+            }),
+            primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
 
         // Point group 2 at the real trail buffer. The layout is unchanged, so
         // the recompile below rebuilds an identical-layout pipeline — kept for
@@ -2519,9 +2337,7 @@ impl ParticleSystem {
         let trail_indirect_args_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle-trail-indirect-args"),
             size: 16,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
@@ -2568,10 +2384,7 @@ impl ParticleSystem {
             &self.counter_buffer,
         );
         self.volumetric = Some(vr);
-        log::info!(
-            "Volumetric renderer initialized (r32float {}^3 density volume)",
-            crate::volumetric::GRID_RES
-        );
+        log::info!("Volumetric renderer initialized (r32float {}^3 density volume)", crate::volumetric::GRID_RES);
     }
 
     /// Build the volumetric uniform block from the tunable params + this frame's
@@ -2681,8 +2494,7 @@ impl ParticleSystem {
         // advance at a fifth of wall-clock speed and the grace window stretches to
         // ~14 s, parking every growth rule on a filled sphere.
         if let Some(pop) = lat.poll_population_readback() {
-            self.lattice_last_frac
-                .set(pop as f32 / lat.cell_count().max(1) as f32);
+            self.lattice_last_frac.set(pop as f32 / lat.cell_count().max(1) as f32);
         }
         let dt = self.uniforms.delta_time;
         // Post-seed grace: let a fresh seed grow before death-detection can fire,
@@ -2694,19 +2506,12 @@ impl ParticleSystem {
             return;
         }
         let frac = self.lattice_last_frac.get();
-        let (reseed, secs) = crate::lattice::lattice_stagnation_tick(
-            frac,
-            self.lattice_stagnant_secs.get(),
-            dt,
-        );
+        let (reseed, secs) = crate::lattice::lattice_stagnation_tick(frac, self.lattice_stagnant_secs.get(), dt);
         self.lattice_stagnant_secs.set(secs);
         if reseed {
             // Vary the seed so each reseed differs, then request it next frame.
-            self.lattice_params.seed_hash = self
-                .lattice_params
-                .seed_hash
-                .wrapping_mul(1_664_525)
-                .wrapping_add(1_013_904_223);
+            self.lattice_params.seed_hash =
+                self.lattice_params.seed_hash.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             self.lattice_needs_seed.set(true);
         }
     }
@@ -2719,15 +2524,7 @@ impl ParticleSystem {
         let u = &self.uniforms;
         let frame = (u.time * 60.0) as u32;
         let highs = (u.presence + u.brilliance) * 0.5;
-        self.lattice_params.build_uniforms(
-            frame,
-            u.onset,
-            u.flux,
-            u.mid,
-            highs,
-            u.time,
-            u.delta_time,
-        )
+        self.lattice_params.build_uniforms(frame, u.onset, u.flux, u.mid, highs, u.time, u.delta_time)
     }
 
     /// Build the ray-march camera/palette uniforms for Lattice (reuses the
@@ -2755,9 +2552,7 @@ impl ParticleSystem {
     /// effect opted in via `velocity_field`. Bound by the pass graph for
     /// `@particles.velocity` inputs.
     pub fn particle_velocity(&self) -> Option<(&TextureView, &wgpu::Sampler)> {
-        self.compute_raster
-            .as_ref()
-            .and_then(|cr| cr.velocity_view_sampler())
+        self.compute_raster.as_ref().and_then(|cr| cr.velocity_view_sampler())
     }
 
     /// Resize the compute rasterizer framebuffer (call from PassExecutor::resize).
@@ -2782,20 +2577,10 @@ impl ParticleSystem {
         if self.wboit_accum_texture.is_none() {
             return;
         }
-        let (accum_tex, accum_view) = create_wboit_texture(
-            device,
-            width,
-            height,
-            TextureFormat::Rgba16Float,
-            "wboit-accum",
-        );
-        let (reveal_tex, reveal_view) = create_wboit_texture(
-            device,
-            width,
-            height,
-            TextureFormat::R8Unorm,
-            "wboit-reveal",
-        );
+        let (accum_tex, accum_view) =
+            create_wboit_texture(device, width, height, TextureFormat::Rgba16Float, "wboit-accum");
+        let (reveal_tex, reveal_view) =
+            create_wboit_texture(device, width, height, TextureFormat::R8Unorm, "wboit-reveal");
         // Rebuild composite bind group with new texture views
         if let Some(ref bgl) = self.wboit_composite_bgl {
             let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -2804,13 +2589,8 @@ impl ParticleSystem {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             });
-            self.wboit_composite_bind_group = Some(create_wboit_composite_bind_group(
-                device,
-                bgl,
-                &accum_view,
-                &reveal_view,
-                &sampler,
-            ));
+            self.wboit_composite_bind_group =
+                Some(create_wboit_composite_bind_group(device, bgl, &accum_view, &reveal_view, &sampler));
         }
         self.wboit_accum_texture = Some(accum_tex);
         self.wboit_accum_view = Some(accum_view);
@@ -2882,16 +2662,8 @@ impl ParticleSystem {
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(size * 8),
-                rows_per_image: Some(size),
-            },
-            wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: 1,
-            },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size * 8), rows_per_image: Some(size) },
+            wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         );
     }
 }
@@ -2931,8 +2703,7 @@ fn create_prepare_indirect_pipeline(
         ],
     });
 
-    let source =
-        include_str!("../../../shaders/fosfora/shaders/builtin/particle_prepare_indirect.wgsl");
+    let source = include_str!("../../../shaders/fosfora/shaders/builtin/particle_prepare_indirect.wgsl");
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("prepare-indirect"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -2958,14 +2729,8 @@ fn create_prepare_indirect_pipeline(
         label: Some("prepare-indirect-bg"),
         layout: &bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: counter_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: indirect_args_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: counter_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: indirect_args_buffer.as_entire_binding() },
         ],
     });
 
@@ -2974,14 +2739,8 @@ fn create_prepare_indirect_pipeline(
         label: Some("prepare-indirect-bg-1"),
         layout: &bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: counter_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: indirect_args_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: counter_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: indirect_args_buffer.as_entire_binding() },
         ],
     });
 
@@ -3006,58 +2765,19 @@ fn create_compute_bind_groups(
         label: Some("particle-compute-bg-0"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: pos_life_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: vel_size_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: color_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 4,
-                resource: flags_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 5,
-                resource: pos_life_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 6,
-                resource: vel_size_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 7,
-                resource: color_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 8,
-                resource: flags_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 9,
-                resource: counter_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 10,
-                resource: aux_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 11,
-                resource: dead_index_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 12,
-                resource: alive_index_buffers[1].as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: pos_life_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: vel_size_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: color_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 4, resource: flags_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 5, resource: pos_life_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 6, resource: vel_size_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 7, resource: color_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 8, resource: flags_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 9, resource: counter_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 10, resource: aux_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 11, resource: dead_index_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 12, resource: alive_index_buffers[1].as_entire_binding() },
         ],
     });
     // bind_group[1]: read from [1], write to [0]
@@ -3065,80 +2785,31 @@ fn create_compute_bind_groups(
         label: Some("particle-compute-bg-1"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: pos_life_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: vel_size_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: color_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 4,
-                resource: flags_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 5,
-                resource: pos_life_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 6,
-                resource: vel_size_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 7,
-                resource: color_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 8,
-                resource: flags_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 9,
-                resource: counter_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 10,
-                resource: aux_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 11,
-                resource: dead_index_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 12,
-                resource: alive_index_buffers[0].as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: pos_life_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: vel_size_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: color_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 4, resource: flags_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 5, resource: pos_life_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 6, resource: vel_size_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 7, resource: color_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 8, resource: flags_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 9, resource: counter_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 10, resource: aux_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 11, resource: dead_index_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 12, resource: alive_index_buffers[0].as_entire_binding() },
         ],
     });
     [bg0, bg1]
 }
 
-fn create_sprite_bind_group(
-    device: &Device,
-    layout: &BindGroupLayout,
-    sprite: &SpriteAtlas,
-) -> BindGroup {
+fn create_sprite_bind_group(device: &Device, layout: &BindGroupLayout, sprite: &SpriteAtlas) -> BindGroup {
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("particle-sprite-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&sprite.view),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Sampler(&sprite.sampler),
-            },
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&sprite.view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&sprite.sampler) },
         ],
     })
 }
@@ -3178,30 +2849,12 @@ fn create_flow_field_bind_group(
         label: Some("particle-flow-field-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&flow_field.view),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Sampler(&flow_field.sampler),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: BindingResource::TextureView(&obstacle.view),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: BindingResource::Sampler(&obstacle.sampler),
-            },
-            BindGroupEntry {
-                binding: 4,
-                resource: BindingResource::TextureView(water_view),
-            },
-            BindGroupEntry {
-                binding: 5,
-                resource: BindingResource::TextureView(fluid_view),
-            },
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&flow_field.view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&flow_field.sampler) },
+            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&obstacle.view) },
+            BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&obstacle.sampler) },
+            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(water_view) },
+            BindGroupEntry { binding: 5, resource: BindingResource::TextureView(fluid_view) },
         ],
     })
 }
@@ -3221,22 +2874,10 @@ fn create_render_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: color_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: flags_buffers[i].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: color_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: flags_buffers[i].as_entire_binding() },
                 BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::Buffer(wgpu::BufferBinding {
@@ -3245,17 +2886,11 @@ fn create_render_bind_groups(
                         size: None,
                     }),
                 },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: alive_index_buffers[i].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 5, resource: alive_index_buffers[i].as_entire_binding() },
             ],
         })
     };
-    [
-        make_bg(0, "particle-render-bg-0"),
-        make_bg(1, "particle-render-bg-1"),
-    ]
+    [make_bg(0, "particle-render-bg-0"), make_bg(1, "particle-render-bg-1")]
 }
 
 fn create_trail_render_bind_groups(
@@ -3274,22 +2909,10 @@ fn create_trail_render_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: color_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: flags_buffers[i].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: color_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: flags_buffers[i].as_entire_binding() },
                 BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::Buffer(wgpu::BufferBinding {
@@ -3298,21 +2921,12 @@ fn create_trail_render_bind_groups(
                         size: None,
                     }),
                 },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: alive_index_buffers[i].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 6,
-                    resource: trail_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 5, resource: alive_index_buffers[i].as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: trail_buffer.as_entire_binding() },
             ],
         })
     };
-    [
-        make_bg(0, "particle-trail-render-bg-0"),
-        make_bg(1, "particle-trail-render-bg-1"),
-    ]
+    [make_bg(0, "particle-trail-render-bg-0"), make_bg(1, "particle-trail-render-bg-1")]
 }
 
 fn create_trail_prepare_indirect_pipeline(
@@ -3389,14 +3003,8 @@ fn cs_main() {{
         label: Some("trail-prepare-indirect-bg"),
         layout: &bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: counter_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: trail_indirect_args_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: counter_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: trail_indirect_args_buffer.as_entire_binding() },
         ],
     });
 
@@ -3466,23 +3074,17 @@ fn create_sort_resources(
         mapped_at_creation: true,
     });
     {
-        let mut mapped = sort_params_buffer
-            .slice(..)
-            .get_mapped_range_mut()
-            .expect("the buffer was created mapped");
+        let mut mapped = sort_params_buffer.slice(..).get_mapped_range_mut().expect("the buffer was created mapped");
         for (i, &(block_size, sub_block_size)) in passes.iter().enumerate() {
             let offset = i * min_align as usize;
             let params: [u32; 4] = [block_size, sub_block_size, sort_n, 0];
-            mapped
-                .slice(offset..offset + 16)
-                .copy_from_slice(bytemuck::cast_slice(&params));
+            mapped.slice(offset..offset + 16).copy_from_slice(bytemuck::cast_slice(&params));
         }
     }
     sort_params_buffer.unmap();
 
     // --- Keygen pipeline ---
-    let keygen_source =
-        include_str!("../../../shaders/fosfora/shaders/builtin/particle_sort_keygen.wgsl");
+    let keygen_source = include_str!("../../../shaders/fosfora/shaders/builtin/particle_sort_keygen.wgsl");
     let keygen_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("particle-sort-keygen-shader"),
         source: wgpu::ShaderSource::Wgsl(keygen_source.into()),
@@ -3557,44 +3159,20 @@ fn create_sort_resources(
             label: Some("sort-keygen-bg-0"),
             layout: &keygen_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: counter_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[1].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[1].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: sort_key_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: counter_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[1].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[1].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: sort_key_buffer.as_entire_binding() },
             ],
         }),
         device.create_bind_group(&BindGroupDescriptor {
             label: Some("sort-keygen-bg-1"),
             layout: &keygen_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: counter_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: sort_key_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: counter_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: sort_key_buffer.as_entire_binding() },
             ],
         }),
     ];
@@ -3671,14 +3249,8 @@ fn create_sort_resources(
                         size: wgpu::BufferSize::new(16),
                     }),
                 },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: sort_key_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[1].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 1, resource: sort_key_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[1].as_entire_binding() },
             ],
         }),
         device.create_bind_group(&BindGroupDescriptor {
@@ -3693,14 +3265,8 @@ fn create_sort_resources(
                         size: wgpu::BufferSize::new(16),
                     }),
                 },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: sort_key_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[0].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 1, resource: sort_key_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[0].as_entire_binding() },
             ],
         }),
     ];
@@ -3743,11 +3309,7 @@ fn create_rd_resources(
     // Two Rgba16Float textures for ping-pong R-D simulation
     let tex_desc = wgpu::TextureDescriptor {
         label: Some("rd-texture"),
-        size: wgpu::Extent3d {
-            width: grid_size,
-            height: grid_size,
-            depth_or_array_layers: 1,
-        },
+        size: wgpu::Extent3d { width: grid_size, height: grid_size, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -3758,10 +3320,7 @@ fn create_rd_resources(
         view_formats: &[],
     };
     let tex_a = device.create_texture(&tex_desc);
-    let tex_b = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("rd-texture-b"),
-        ..tex_desc
-    });
+    let tex_b = device.create_texture(&wgpu::TextureDescriptor { label: Some("rd-texture-b"), ..tex_desc });
 
     let view_a = tex_a.create_view(&wgpu::TextureViewDescriptor::default());
     let view_b = tex_b.create_view(&wgpu::TextureViewDescriptor::default());
@@ -3830,18 +3389,9 @@ fn create_rd_resources(
         label: Some("rd-compute-bg-0"),
         layout: &rd_compute_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(&view_a),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: BindingResource::TextureView(&view_b),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view_a) },
+            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&view_b) },
         ],
     });
     // bg[1]: reads tex_b, writes tex_a
@@ -3849,18 +3399,9 @@ fn create_rd_resources(
         label: Some("rd-compute-bg-1"),
         layout: &rd_compute_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(&view_b),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: BindingResource::TextureView(&view_a),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view_b) },
+            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&view_a) },
         ],
     });
 
@@ -3872,10 +3413,7 @@ fn create_rd_resources(
         let base = std::path::Path::new("assets/shaders");
         let path = base.join(&rd_def.compute_shader);
         std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            log::warn!(
-                "Failed to load R-D shader {}: {e}, using built-in",
-                path.display()
-            );
+            log::warn!("Failed to load R-D shader {}: {e}, using built-in", path.display());
             include_str!("../../../shaders/fosfora/shaders/turing_rd.wgsl").to_string()
         })
     };
@@ -3929,28 +3467,16 @@ fn create_rd_resources(
         label: Some("rd-particle-bg-0"),
         layout: &rd_particle_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&view_a),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Sampler(&sampler),
-            },
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view_a) },
+            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&sampler) },
         ],
     });
     let rd_particle_bg1 = device.create_bind_group(&BindGroupDescriptor {
         label: Some("rd-particle-bg-1"),
         layout: &rd_particle_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&view_b),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Sampler(&sampler),
-            },
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view_b) },
+            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&sampler) },
         ],
     });
 
@@ -4030,67 +3556,34 @@ fn create_trail_field_resources(
     let uniform_bgl_entry = |binding: u32| BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     };
 
     // --- Diffuse pass (group 0): uniforms(0) + trail_src(1,read) + trail_dst(2,rw) + deposit(3,rw)
     let diffuse_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("trail-field-diffuse-bgl"),
-        entries: &[
-            uniform_bgl_entry(0),
-            storage_entry(1, true),
-            storage_entry(2, false),
-            storage_entry(3, false),
-        ],
+        entries: &[uniform_bgl_entry(0), storage_entry(1, true), storage_entry(2, false), storage_entry(3, false)],
     });
     // bg[0]: src=a, dst=b ; bg[1]: src=b, dst=a (ping-pong)
     let diffuse_bg0 = device.create_bind_group(&BindGroupDescriptor {
         label: Some("trail-field-diffuse-bg-0"),
         layout: &diffuse_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: trail_a.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: trail_b.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: deposit.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: trail_a.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: trail_b.as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: deposit.as_entire_binding() },
         ],
     });
     let diffuse_bg1 = device.create_bind_group(&BindGroupDescriptor {
         label: Some("trail-field-diffuse-bg-1"),
         layout: &diffuse_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: trail_b.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: trail_a.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: deposit.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: trail_b.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: trail_a.as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: deposit.as_entire_binding() },
         ],
     });
 
@@ -4099,10 +3592,7 @@ fn create_trail_field_resources(
     } else {
         let path = std::path::Path::new("assets/shaders").join(&tf_def.compute_shader);
         std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            log::warn!(
-                "Failed to load trail-field diffuse shader {}: {e}, using built-in",
-                path.display()
-            );
+            log::warn!("Failed to load trail-field diffuse shader {}: {e}, using built-in", path.display());
             include_str!("../../../shaders/fosfora/shaders/polycephalum_diffuse.wgsl").to_string()
         })
     };
@@ -4127,47 +3617,25 @@ fn create_trail_field_resources(
     // --- Particle sim group 4: trail(0,read) + deposit(1,rw atomic) + uniforms(2) ---
     let sim_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("trail-field-sim-bgl"),
-        entries: &[
-            storage_entry(0, true),
-            storage_entry(1, false),
-            uniform_bgl_entry(2),
-        ],
+        entries: &[storage_entry(0, true), storage_entry(1, false), uniform_bgl_entry(2)],
     });
     // sim reads the buffer the diffuse just wrote (current after flip): bg[0]->a, bg[1]->b
     let sim_bg0 = device.create_bind_group(&BindGroupDescriptor {
         label: Some("trail-field-sim-bg-0"),
         layout: &sim_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: trail_a.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: deposit.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: uniform_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: trail_a.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: deposit.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: uniform_buffer.as_entire_binding() },
         ],
     });
     let sim_bg1 = device.create_bind_group(&BindGroupDescriptor {
         label: Some("trail-field-sim-bg-1"),
         layout: &sim_bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: trail_b.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: deposit.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: uniform_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: trail_b.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: deposit.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: uniform_buffer.as_entire_binding() },
         ],
     });
 
@@ -4194,11 +3662,7 @@ fn create_wboit_texture(
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -4222,18 +3686,9 @@ fn create_wboit_composite_bind_group(
         label: Some("wboit-composite-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(accum_view),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(reveal_view),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: BindingResource::Sampler(sampler),
-            },
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(accum_view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(reveal_view) },
+            BindGroupEntry { binding: 2, resource: BindingResource::Sampler(sampler) },
         ],
     })
 }
@@ -4258,24 +3713,12 @@ fn create_wboit_resources(
     BindGroupLayout,
 ) {
     // Create accum (Rgba16Float) and revealage (R8Unorm) textures
-    let (accum_tex, accum_view) = create_wboit_texture(
-        device,
-        width,
-        height,
-        TextureFormat::Rgba16Float,
-        "wboit-accum",
-    );
-    let (reveal_tex, reveal_view) = create_wboit_texture(
-        device,
-        width,
-        height,
-        TextureFormat::R8Unorm,
-        "wboit-reveal",
-    );
+    let (accum_tex, accum_view) =
+        create_wboit_texture(device, width, height, TextureFormat::Rgba16Float, "wboit-accum");
+    let (reveal_tex, reveal_view) = create_wboit_texture(device, width, height, TextureFormat::R8Unorm, "wboit-reveal");
 
     // --- WBOIT render pipeline (2 color targets) ---
-    let wboit_render_source =
-        include_str!("../../../shaders/fosfora/shaders/builtin/particle_render_wboit.wgsl");
+    let wboit_render_source = include_str!("../../../shaders/fosfora/shaders/builtin/particle_render_wboit.wgsl");
     let wboit_render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("particle-render-wboit"),
         source: wgpu::ShaderSource::Wgsl(wboit_render_source.into()),
@@ -4337,10 +3780,7 @@ fn create_wboit_resources(
             ],
             compilation_options: PipelineCompilationOptions::default(),
         }),
-        primitive: PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
+        primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
@@ -4348,8 +3788,7 @@ fn create_wboit_resources(
     });
 
     // --- WBOIT composite pipeline (fullscreen triangle) ---
-    let composite_source =
-        include_str!("../../../shaders/fosfora/shaders/builtin/wboit_composite.wgsl");
+    let composite_source = include_str!("../../../shaders/fosfora/shaders/builtin/wboit_composite.wgsl");
     let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("wboit-composite"),
         source: wgpu::ShaderSource::Wgsl(composite_source.into()),
@@ -4426,10 +3865,7 @@ fn create_wboit_resources(
             })],
             compilation_options: PipelineCompilationOptions::default(),
         }),
-        primitive: PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
+        primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
@@ -4444,13 +3880,8 @@ fn create_wboit_resources(
         ..Default::default()
     });
 
-    let composite_bind_group = create_wboit_composite_bind_group(
-        device,
-        &composite_bgl,
-        &accum_view,
-        &reveal_view,
-        &sampler,
-    );
+    let composite_bind_group =
+        create_wboit_composite_bind_group(device, &composite_bgl, &accum_view, &reveal_view, &sampler);
 
     (
         accum_tex,
@@ -4467,17 +3898,12 @@ fn create_wboit_resources(
 /// The sim source to compile against `hash`: the grid's dimensions patched
 /// into `SH_GRID_W`, `SH_GRID_H` and `SH_GRID_D` (the loader's values come
 /// from the unscaled count, board #3292); without a hash, as given.
-fn sim_source_for<'a>(
-    hash: Option<&SpatialHashGrid>,
-    source: &'a str,
-) -> std::borrow::Cow<'a, str> {
+fn sim_source_for<'a>(hash: Option<&SpatialHashGrid>, source: &'a str) -> std::borrow::Cow<'a, str> {
     match hash {
         Some(h) => std::borrow::Cow::Owned(patch_sim_grid_constants(source, h)),
         None => std::borrow::Cow::Borrowed(source),
     }
 }
-
-
 
 /// A 1x1 texture of zeros, bound where the particle library declares a picture this host
 /// never fills (the water height and fluid velocity fields of fosfora's obstacles).

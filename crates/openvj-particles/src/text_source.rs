@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/text_source.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use super::image_source;
 use super::types::{ImageSampleDef, ParticleAux};
 
@@ -5,11 +8,7 @@ const FONT_DATA: &[u8] = include_bytes!("../../openvj-app/ui/fonts/InterTabular-
 
 /// Render a text string to particle positions by rasterizing glyphs onto a bitmap
 /// and sampling through the standard image pipeline.
-pub fn render_text_to_particles(
-    text: &str,
-    max_particles: u32,
-    particle_size: f32,
-) -> Vec<ParticleAux> {
+pub fn render_text_to_particles(text: &str, max_particles: u32, particle_size: f32) -> Vec<ParticleAux> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -89,18 +88,8 @@ pub fn render_text_to_particles(
         prev_char = Some(ch);
     }
 
-    let sample_def = ImageSampleDef {
-        mode: "grid".to_string(),
-        threshold: 0.1,
-        scale: 1.0,
-    };
+    let sample_def = ImageSampleDef { mode: "grid".to_string(), threshold: 0.1, scale: 1.0 };
 
     let _ = particle_size; // density handled by image sampler
-    image_source::sample_rgba_buffer(
-        &rgba,
-        bitmap_width,
-        bitmap_height,
-        &sample_def,
-        max_particles,
-    )
+    image_source::sample_rgba_buffer(&rgba, bitmap_width, bitmap_height, &sample_def, max_particles)
 }

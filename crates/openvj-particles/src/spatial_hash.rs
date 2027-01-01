@@ -1,38 +1,29 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/spatial_hash.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, BufferBindingType, CommandEncoder, ComputePipeline, Device,
-    PipelineCompilationOptions, PipelineLayoutDescriptor, ShaderStages,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+    BindingType, BufferBindingType, CommandEncoder, ComputePipeline, Device, PipelineCompilationOptions,
+    PipelineLayoutDescriptor, ShaderStages,
 };
 
 const WORKGROUP_SIZE: u32 = 256;
 
 /// Probes read the grid back; production buffers carry no extra usage.
-const PROBE_USAGE: wgpu::BufferUsages = if cfg!(test) {
-    wgpu::BufferUsages::COPY_SRC
-} else {
-    wgpu::BufferUsages::empty()
-};
+const PROBE_USAGE: wgpu::BufferUsages =
+    if cfg!(test) { wgpu::BufferUsages::COPY_SRC } else { wgpu::BufferUsages::empty() };
 
-const COUNT_2D: &str =
-    include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_count.wgsl");
-const SCATTER_2D: &str =
-    include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_scatter.wgsl");
-const PREFIX_SUM: &str =
-    include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_prefix_sum.wgsl");
-const COUNT_3D: &str =
-    include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_count_3d.wgsl");
-const SCATTER_3D: &str =
-    include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_scatter_3d.wgsl");
+const COUNT_2D: &str = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_count.wgsl");
+const SCATTER_2D: &str = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_scatter.wgsl");
+const PREFIX_SUM: &str = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_prefix_sum.wgsl");
+const COUNT_3D: &str = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_count_3d.wgsl");
+const SCATTER_3D: &str = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_scatter_3d.wgsl");
 
 /// Compute grid dimensions that scale with particle count.
 /// Target: ~16 particles per cell. Clamped to [40, 256].
 /// `grid_max_override`: if > 0, caps the upper bound (for effects with large interaction radii).
 pub fn grid_dims(max_particles: u32, grid_max_override: u32) -> (u32, u32) {
-    let upper = if grid_max_override > 0 {
-        grid_max_override
-    } else {
-        256
-    };
+    let upper = if grid_max_override > 0 { grid_max_override } else { 256 };
     let lower = upper.min(40);
     let dim = ((max_particles as f64 / 16.0).sqrt() as u32).clamp(lower, upper);
     (dim, dim)
@@ -42,11 +33,7 @@ pub fn grid_dims(max_particles: u32, grid_max_override: u32) -> (u32, u32) {
 /// Target: ~16 particles per cell. Clamped to [8, 64]; 200K particles give 23.
 /// `grid_max_override`: if > 0, caps the upper bound, as for `grid_dims`.
 pub fn grid_dims_3d(max_particles: u32, grid_max_override: u32) -> u32 {
-    let upper = if grid_max_override > 0 {
-        grid_max_override
-    } else {
-        64
-    };
+    let upper = if grid_max_override > 0 { grid_max_override } else { 64 };
     let lower = upper.min(8);
     ((max_particles as f64 / 16.0).cbrt() as u32).clamp(lower, upper)
 }
@@ -135,12 +122,12 @@ impl SpatialHashGrid {
         };
         let num_cells = grid_w * grid_h * grid_d;
         match mode {
-            SpatialHashMode::Planar => log::info!(
-                "Spatial hash grid: {grid_w}x{grid_h} ({num_cells} cells) for {max_particles} particles"
-            ),
-            SpatialHashMode::Volume => log::info!(
-                "Spatial hash grid (3D): {grid_d}^3 ({num_cells} cells) for {max_particles} particles"
-            ),
+            SpatialHashMode::Planar => {
+                log::info!("Spatial hash grid: {grid_w}x{grid_h} ({num_cells} cells) for {max_particles} particles")
+            }
+            SpatialHashMode::Volume => {
+                log::info!("Spatial hash grid (3D): {grid_d}^3 ({num_cells} cells) for {max_particles} particles")
+            }
         }
 
         // Buffers
@@ -192,24 +179,11 @@ impl SpatialHashGrid {
             SpatialHashMode::Planar => patch_grid_constants(COUNT_2D, grid_w, grid_h),
             SpatialHashMode::Volume => patch_grid_d(COUNT_3D, grid_d),
         };
-        let count_pipeline =
-            create_compute_pipeline(device, "spatial-hash-count", &count_source, &count_bgl);
+        let count_pipeline = create_compute_pipeline(device, "spatial-hash-count", &count_source, &count_bgl);
 
         let count_bind_groups = [
-            create_count_bind_group(
-                device,
-                &count_bgl,
-                &pos_life_buffers[0],
-                &cell_counts_buffer,
-                uniform_buffer,
-            ),
-            create_count_bind_group(
-                device,
-                &count_bgl,
-                &pos_life_buffers[1],
-                &cell_counts_buffer,
-                uniform_buffer,
-            ),
+            create_count_bind_group(device, &count_bgl, &pos_life_buffers[0], &cell_counts_buffer, uniform_buffer),
+            create_count_bind_group(device, &count_bgl, &pos_life_buffers[1], &cell_counts_buffer, uniform_buffer),
         ];
 
         // --- Pass 2: Prefix sum pipeline ---
@@ -223,29 +197,17 @@ impl SpatialHashGrid {
             ],
         });
 
-        let prefix_sum_source = PREFIX_SUM.replace(
-            "const NUM_CELLS: u32 = 1600u;",
-            &format!("const NUM_CELLS: u32 = {num_cells}u;"),
-        );
-        let prefix_sum_pipeline = create_compute_pipeline(
-            device,
-            "spatial-hash-prefix-sum",
-            &prefix_sum_source,
-            &prefix_sum_bgl,
-        );
+        let prefix_sum_source =
+            PREFIX_SUM.replace("const NUM_CELLS: u32 = 1600u;", &format!("const NUM_CELLS: u32 = {num_cells}u;"));
+        let prefix_sum_pipeline =
+            create_compute_pipeline(device, "spatial-hash-prefix-sum", &prefix_sum_source, &prefix_sum_bgl);
 
         let prefix_sum_bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("spatial-hash-prefix-sum-bg"),
             layout: &prefix_sum_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: cell_counts_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: cell_offsets_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: cell_counts_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: cell_offsets_buffer.as_entire_binding() },
             ],
         });
 
@@ -268,12 +230,7 @@ impl SpatialHashGrid {
             SpatialHashMode::Planar => patch_grid_constants(SCATTER_2D, grid_w, grid_h),
             SpatialHashMode::Volume => patch_grid_d(SCATTER_3D, grid_d),
         };
-        let scatter_pipeline = create_compute_pipeline(
-            device,
-            "spatial-hash-scatter",
-            &scatter_source,
-            &scatter_bgl,
-        );
+        let scatter_pipeline = create_compute_pipeline(device, "spatial-hash-scatter", &scatter_source, &scatter_bgl);
 
         let scatter_bind_groups = [
             create_scatter_bind_group(
@@ -311,18 +268,9 @@ impl SpatialHashGrid {
             label: Some("spatial-hash-query-bg"),
             layout: &query_bgl,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: cell_offsets_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: cell_counts_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: sorted_indices_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: cell_offsets_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: cell_counts_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: sorted_indices_buffer.as_entire_binding() },
             ],
         });
 
@@ -421,18 +369,6 @@ impl SpatialHashGrid {
     }
 }
 
-#[cfg(test)]
-impl SpatialHashGrid {
-    /// `[cell_counts, cell_offsets, sorted_indices]`, for readback in probes.
-    pub(super) fn buffers(&self) -> [&wgpu::Buffer; 3] {
-        [
-            &self.cell_counts_buffer,
-            &self.cell_offsets_buffer,
-            &self.sorted_indices_buffer,
-        ]
-    }
-}
-
 // --- Helper functions ---
 
 fn bgl_storage_entry(binding: u32, read_only: bool) -> BindGroupLayoutEntry {
@@ -452,21 +388,12 @@ fn bgl_uniform_entry(binding: u32) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     }
 }
 
-fn create_compute_pipeline(
-    device: &Device,
-    label: &str,
-    source: &str,
-    bgl: &BindGroupLayout,
-) -> ComputePipeline {
+fn create_compute_pipeline(device: &Device, label: &str, source: &str, bgl: &BindGroupLayout) -> ComputePipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -497,18 +424,9 @@ fn create_count_bind_group(
         label: Some("spatial-hash-count-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: pos_life.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: cell_counts.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: uniforms.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: pos_life.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: cell_counts.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: uniforms.as_entire_binding() },
         ],
     })
 }
@@ -516,22 +434,13 @@ fn create_count_bind_group(
 /// Replace hardcoded GRID_W/GRID_H constants in a shader source string.
 fn patch_grid_constants(source: &str, grid_w: u32, grid_h: u32) -> String {
     source
-        .replace(
-            "const GRID_W: u32 = 40u;",
-            &format!("const GRID_W: u32 = {grid_w}u;"),
-        )
-        .replace(
-            "const GRID_H: u32 = 40u;",
-            &format!("const GRID_H: u32 = {grid_h}u;"),
-        )
+        .replace("const GRID_W: u32 = 40u;", &format!("const GRID_W: u32 = {grid_w}u;"))
+        .replace("const GRID_H: u32 = 40u;", &format!("const GRID_H: u32 = {grid_h}u;"))
 }
 
 /// Replace the hardcoded GRID_D constant in a 3D hash shader source string.
 fn patch_grid_d(source: &str, grid_d: u32) -> String {
-    source.replace(
-        "const GRID_D: u32 = 8u;",
-        &format!("const GRID_D: u32 = {grid_d}u;"),
-    )
+    source.replace("const GRID_D: u32 = 8u;", &format!("const GRID_D: u32 = {grid_d}u;"))
 }
 
 /// Set one `const SH_GRID_<axis>: u32 = ...;` declaration in a sim source to
@@ -564,12 +473,6 @@ pub(super) fn patch_sim_grid_constants(source: &str, grid: &SpatialHashGrid) -> 
     patch_sim_const(&s, "SH_GRID_D", grid.grid_d())
 }
 
-/// Set a sim source's `SH_GRID_D` alone (tests of the declaration rewrite).
-#[cfg(test)]
-pub(super) fn patch_sim_grid_d(source: &str, grid_d: u32) -> String {
-    patch_sim_const(source, "SH_GRID_D", grid_d)
-}
-
 fn create_scatter_bind_group(
     device: &Device,
     layout: &BindGroupLayout,
@@ -582,23 +485,10 @@ fn create_scatter_bind_group(
         label: Some("spatial-hash-scatter-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: pos_life.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: cell_offsets.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: sorted_indices.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: uniforms.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: pos_life.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: cell_offsets.as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: sorted_indices.as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: uniforms.as_entire_binding() },
         ],
     })
 }
-

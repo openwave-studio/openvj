@@ -1,11 +1,14 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/compute_raster.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use bytemuck::{Pod, Zeroable};
 
 use super::types::ParticleBlend;
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingType, BufferBindingType, ColorTargetState, CommandEncoder,
-    ComputePipeline, Device, FragmentState, PipelineCompilationOptions, PipelineLayoutDescriptor,
-    PrimitiveState, Queue, RenderPipeline, ShaderStages, TextureFormat, TextureView, VertexState,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+    BindingType, BufferBindingType, ColorTargetState, CommandEncoder, ComputePipeline, Device, FragmentState,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPipeline, ShaderStages,
+    TextureFormat, TextureView, VertexState,
 };
 
 const WORKGROUP_SIZE: u32 = 256;
@@ -225,8 +228,7 @@ impl ComputeRasterizer {
         let draw_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cr-draw"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../../shaders/fosfora/shaders/builtin/compute_raster_draw.wgsl")
-                    .into(),
+                include_str!("../../../shaders/fosfora/shaders/builtin/compute_raster_draw.wgsl").into(),
             ),
         });
 
@@ -271,8 +273,7 @@ impl ComputeRasterizer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let tile_scatter_offsets_buffer =
-            create_tile_buffer(device, "cr-tile-scatter-offsets", num_tiles, true);
+        let tile_scatter_offsets_buffer = create_tile_buffer(device, "cr-tile-scatter-offsets", num_tiles, true);
 
         // 9× max_particles worst-case for Gaussian splat particles (up to 3×3 tiles)
         let sorted_particles_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -324,12 +325,8 @@ impl ComputeRasterizer {
 
         let prefix_sum_pipeline = create_prefix_sum_pipeline(device, &prefix_sum_bgl, num_tiles);
 
-        let prefix_sum_bind_group = create_prefix_sum_bind_group(
-            device,
-            &prefix_sum_bgl,
-            &tile_counts_buffer,
-            &tile_offsets_buffer,
-        );
+        let prefix_sum_bind_group =
+            create_prefix_sum_bind_group(device, &prefix_sum_bgl, &tile_counts_buffer, &tile_offsets_buffer);
 
         // --- Scatter pipeline ---
         let scatter_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -409,14 +406,7 @@ impl ComputeRasterizer {
 
         // --- Velocity resolve (#1482) ---
         let velocity = velocity_mode.then(|| {
-            create_velocity_resolve(
-                device,
-                width,
-                height,
-                &vel_buffers,
-                &fb_buffers,
-                &vel_resolve_uniform_buffer,
-            )
+            create_velocity_resolve(device, width, height, &vel_buffers, &fb_buffers, &vel_resolve_uniform_buffer)
         });
 
         // --- Resolve pipeline (render) ---
@@ -443,8 +433,7 @@ impl ComputeRasterizer {
         let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cr-resolve"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../../shaders/fosfora/shaders/builtin/compute_raster_resolve.wgsl")
-                    .into(),
+                include_str!("../../../shaders/fosfora/shaders/builtin/compute_raster_resolve.wgsl").into(),
             ),
         });
 
@@ -494,8 +483,7 @@ impl ComputeRasterizer {
             "cr-resolve-alpha",
         );
 
-        let resolve_bind_group =
-            create_resolve_bind_group(device, &resolve_bgl, &fb_buffers, &resolve_uniform_buffer);
+        let resolve_bind_group = create_resolve_bind_group(device, &resolve_bgl, &fb_buffers, &resolve_uniform_buffer);
 
         Self {
             width,
@@ -559,13 +547,7 @@ impl ComputeRasterizer {
     /// Dispatch the direct draw compute pass (particles write to atomic framebuffer).
     /// `output_idx` is the ping-pong index of the particle output buffers (1 - current).
     /// `max_particles` sets the dispatch size (shader exits early for thread_idx >= alive_count).
-    pub fn dispatch_draw(
-        &self,
-        encoder: &mut CommandEncoder,
-        queue: &Queue,
-        output_idx: usize,
-        max_particles: u32,
-    ) {
+    pub fn dispatch_draw(&self, encoder: &mut CommandEncoder, queue: &Queue, output_idx: usize, max_particles: u32) {
         let uniforms = DrawUniforms {
             width: self.width,
             height: self.height,
@@ -576,10 +558,8 @@ impl ComputeRasterizer {
 
         let workgroups = max_particles.div_ceil(WORKGROUP_SIZE);
 
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("cr-draw"),
-            timestamp_writes: None,
-        });
+        let mut pass =
+            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("cr-draw"), timestamp_writes: None });
         pass.set_pipeline(&self.draw_pipeline);
         pass.set_bind_group(0, &self.draw_bind_groups[output_idx], &[]);
         pass.dispatch_workgroups(workgroups, 1, 1);
@@ -587,13 +567,7 @@ impl ComputeRasterizer {
 
     /// Dispatch the 4-pass tiled rasterization pipeline.
     /// Handles clearing, binning, prefix sum, scatter, and tiled raster internally.
-    pub fn dispatch_tiled(
-        &self,
-        encoder: &mut CommandEncoder,
-        queue: &Queue,
-        output_idx: usize,
-        max_particles: u32,
-    ) {
+    pub fn dispatch_tiled(&self, encoder: &mut CommandEncoder, queue: &Queue, output_idx: usize, max_particles: u32) {
         // Write tile uniforms
         let tile_uniforms = TileUniforms {
             width: self.width,
@@ -605,11 +579,7 @@ impl ComputeRasterizer {
             velocity_mode: u32::from(self.velocity_mode),
             _pad2: 0,
         };
-        queue.write_buffer(
-            &self.tile_uniform_buffer,
-            0,
-            bytemuck::bytes_of(&tile_uniforms),
-        );
+        queue.write_buffer(&self.tile_uniform_buffer, 0, bytemuck::bytes_of(&tile_uniforms));
 
         // Clear framebuffer + tile counts
         for fb in &self.fb_buffers {
@@ -692,17 +662,8 @@ impl ComputeRasterizer {
             ParticleBlend::Oit => 2, // weighted-average OIT: rgb/Σw + coverage (Splat #1800)
             ParticleBlend::Additive | ParticleBlend::Wboit => 0,
         };
-        let uniforms = ResolveUniforms {
-            width: self.width,
-            height: self.height,
-            mode,
-            composite_gain,
-        };
-        queue.write_buffer(
-            &self.resolve_uniform_buffer,
-            0,
-            bytemuck::bytes_of(&uniforms),
-        );
+        let uniforms = ResolveUniforms { width: self.width, height: self.height, mode, composite_gain };
+        queue.write_buffer(&self.resolve_uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
         // OIT composites through the alpha pipeline: (SrcAlpha, 1−SrcAlpha)
         // color / (One, 1−SrcAlpha) alpha is exactly weighted-average
@@ -719,15 +680,12 @@ impl ComputeRasterizer {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
 
         pass.set_pipeline(pipeline);
@@ -757,7 +715,7 @@ impl ComputeRasterizer {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-                multiview_mask: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&vel.pipeline);
         pass.set_bind_group(0, &vel.bind_group, &[]);
@@ -828,20 +786,17 @@ impl ComputeRasterizer {
         self.num_tiles = self.num_tiles_x * self.num_tiles_y;
 
         // Recreate tile buffers (sized by num_tiles)
-        self.tile_counts_buffer =
-            create_tile_buffer(device, "cr-tile-counts", self.num_tiles, true);
+        self.tile_counts_buffer = create_tile_buffer(device, "cr-tile-counts", self.num_tiles, true);
         self.tile_offsets_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cr-tile-offsets"),
             size: (self.num_tiles as u64) * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        self.tile_scatter_offsets_buffer =
-            create_tile_buffer(device, "cr-tile-scatter-offsets", self.num_tiles, true);
+        self.tile_scatter_offsets_buffer = create_tile_buffer(device, "cr-tile-scatter-offsets", self.num_tiles, true);
 
         // Recreate prefix sum pipeline with new tile count
-        self.prefix_sum_pipeline =
-            create_prefix_sum_pipeline(device, &self.prefix_sum_bgl, self.num_tiles);
+        self.prefix_sum_pipeline = create_prefix_sum_pipeline(device, &self.prefix_sum_bgl, self.num_tiles);
 
         // Recreate all bind groups
         self.draw_bind_groups = create_draw_bind_groups(
@@ -903,12 +858,8 @@ impl ComputeRasterizer {
             &self.vel_buffers,
         );
 
-        self.resolve_bind_group = create_resolve_bind_group(
-            device,
-            &self.resolve_bgl,
-            &self.fb_buffers,
-            &self.resolve_uniform_buffer,
-        );
+        self.resolve_bind_group =
+            create_resolve_bind_group(device, &self.resolve_bgl, &self.fb_buffers, &self.resolve_uniform_buffer);
 
         true
     }
@@ -946,11 +897,7 @@ fn uniform_entry(binding: u32) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     }
 }
@@ -987,12 +934,7 @@ fn create_vel_buffers(device: &Device, fb_size: u64, enabled: bool) -> [wgpu::Bu
 /// Uniforms for the velocity resolve, written at creation (no queue in
 /// `new()`/`ensure_size`, so the contents go in via `mapped_at_creation`).
 fn create_vel_resolve_uniforms(device: &Device, width: u32, height: u32) -> wgpu::Buffer {
-    let uniforms = VelResolveUniforms {
-        width,
-        height,
-        _pad0: 0,
-        _pad1: 0,
-    };
+    let uniforms = VelResolveUniforms { width, height, _pad0: 0, _pad1: 0 };
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cr-vel-resolve-uniforms"),
         size: std::mem::size_of::<VelResolveUniforms>() as u64,
@@ -1019,11 +961,7 @@ fn create_velocity_resolve(
 ) -> VelocityResolve {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("cr-velocity-tex"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -1065,10 +1003,7 @@ fn create_velocity_resolve(
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cr-vel-resolve"),
         source: wgpu::ShaderSource::Wgsl(
-            include_str!(
-                "../../../shaders/fosfora/shaders/builtin/compute_raster_resolve_velocity.wgsl"
-            )
-            .into(),
+            include_str!("../../../shaders/fosfora/shaders/builtin/compute_raster_resolve_velocity.wgsl").into(),
         ),
     });
 
@@ -1091,40 +1026,17 @@ fn create_velocity_resolve(
         label: Some("cr-vel-resolve-bg"),
         layout: &bgl,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: vel_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: vel_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: fb_buffers[3].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: uniform_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: vel_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: vel_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: fb_buffers[3].as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: uniform_buffer.as_entire_binding() },
         ],
     });
 
-    VelocityResolve {
-        texture,
-        view,
-        sampler,
-        pipeline,
-        bind_group,
-    }
+    VelocityResolve { texture, view, sampler, pipeline, bind_group }
 }
 
-fn create_tile_buffer(
-    device: &Device,
-    label: &str,
-    num_tiles: u32,
-    copy_dst: bool,
-) -> wgpu::Buffer {
+fn create_tile_buffer(device: &Device, label: &str, num_tiles: u32, copy_dst: bool) -> wgpu::Buffer {
     let mut usage = wgpu::BufferUsages::STORAGE;
     if copy_dst {
         usage |= wgpu::BufferUsages::COPY_DST;
@@ -1137,12 +1049,7 @@ fn create_tile_buffer(
     })
 }
 
-fn create_compute_pipeline(
-    device: &Device,
-    label: &str,
-    source: &str,
-    bgl: &BindGroupLayout,
-) -> ComputePipeline {
+fn create_compute_pipeline(device: &Device, label: &str, source: &str, bgl: &BindGroupLayout) -> ComputePipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -1162,16 +1069,9 @@ fn create_compute_pipeline(
     })
 }
 
-fn create_prefix_sum_pipeline(
-    device: &Device,
-    bgl: &BindGroupLayout,
-    num_tiles: u32,
-) -> ComputePipeline {
+fn create_prefix_sum_pipeline(device: &Device, bgl: &BindGroupLayout, num_tiles: u32) -> ComputePipeline {
     let source = include_str!("../../../shaders/fosfora/shaders/builtin/spatial_hash_prefix_sum.wgsl");
-    let patched = source.replace(
-        "const NUM_CELLS: u32 = 1600u;",
-        &format!("const NUM_CELLS: u32 = {num_tiles}u;"),
-    );
+    let patched = source.replace("const NUM_CELLS: u32 = 1600u;", &format!("const NUM_CELLS: u32 = {num_tiles}u;"));
     create_compute_pipeline(device, "cr-prefix-sum", &patched, bgl)
 }
 
@@ -1194,58 +1094,19 @@ fn create_draw_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: color_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: alive_index_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: counter_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: draw_uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 6,
-                    resource: fb_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 7,
-                    resource: fb_buffers[1].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 8,
-                    resource: fb_buffers[2].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 9,
-                    resource: fb_buffers[3].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 10,
-                    resource: flags_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 11,
-                    resource: vel_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 12,
-                    resource: vel_buffers[1].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: color_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: alive_index_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: counter_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: draw_uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: fb_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 7, resource: fb_buffers[1].as_entire_binding() },
+                BindGroupEntry { binding: 8, resource: fb_buffers[2].as_entire_binding() },
+                BindGroupEntry { binding: 9, resource: fb_buffers[3].as_entire_binding() },
+                BindGroupEntry { binding: 10, resource: flags_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 11, resource: vel_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 12, resource: vel_buffers[1].as_entire_binding() },
             ],
         })
     };
@@ -1268,30 +1129,12 @@ fn create_bin_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: counter_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: tile_uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: tile_counts_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: counter_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: tile_uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: tile_counts_buffer.as_entire_binding() },
             ],
         })
     };
@@ -1309,14 +1152,8 @@ fn create_prefix_sum_bind_group(
         label: Some("cr-prefix-sum-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: tile_counts_buffer.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: tile_offsets_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: tile_counts_buffer.as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: tile_offsets_buffer.as_entire_binding() },
         ],
     })
 }
@@ -1337,34 +1174,13 @@ fn create_scatter_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: alive_index_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: counter_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: tile_uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: tile_scatter_offsets_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 6,
-                    resource: sorted_particles_buffer.as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: alive_index_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: counter_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: tile_uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: tile_scatter_offsets_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: sorted_particles_buffer.as_entire_binding() },
             ],
         })
     };
@@ -1392,62 +1208,20 @@ fn create_tiled_bind_groups(
             label: Some(label),
             layout,
             entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: pos_life_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: vel_size_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: color_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: tile_offsets_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: tile_counts_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: tile_uniform_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 6,
-                    resource: sorted_particles_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 7,
-                    resource: fb_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 8,
-                    resource: fb_buffers[1].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 9,
-                    resource: fb_buffers[2].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 10,
-                    resource: fb_buffers[3].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 11,
-                    resource: flags_buffers[idx].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 12,
-                    resource: vel_buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 13,
-                    resource: vel_buffers[1].as_entire_binding(),
-                },
+                BindGroupEntry { binding: 0, resource: pos_life_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: vel_size_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: color_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: tile_offsets_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: tile_counts_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: tile_uniform_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: sorted_particles_buffer.as_entire_binding() },
+                BindGroupEntry { binding: 7, resource: fb_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 8, resource: fb_buffers[1].as_entire_binding() },
+                BindGroupEntry { binding: 9, resource: fb_buffers[2].as_entire_binding() },
+                BindGroupEntry { binding: 10, resource: fb_buffers[3].as_entire_binding() },
+                BindGroupEntry { binding: 11, resource: flags_buffers[idx].as_entire_binding() },
+                BindGroupEntry { binding: 12, resource: vel_buffers[0].as_entire_binding() },
+                BindGroupEntry { binding: 13, resource: vel_buffers[1].as_entire_binding() },
             ],
         })
     };
@@ -1465,26 +1239,11 @@ fn create_resolve_bind_group(
         label: Some("cr-resolve-bg"),
         layout,
         entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: fb_buffers[0].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: fb_buffers[1].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 2,
-                resource: fb_buffers[2].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 3,
-                resource: fb_buffers[3].as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 4,
-                resource: uniform_buffer.as_entire_binding(),
-            },
+            BindGroupEntry { binding: 0, resource: fb_buffers[0].as_entire_binding() },
+            BindGroupEntry { binding: 1, resource: fb_buffers[1].as_entire_binding() },
+            BindGroupEntry { binding: 2, resource: fb_buffers[2].as_entire_binding() },
+            BindGroupEntry { binding: 3, resource: fb_buffers[3].as_entire_binding() },
+            BindGroupEntry { binding: 4, resource: uniform_buffer.as_entire_binding() },
         ],
     })
 }
@@ -1509,21 +1268,13 @@ fn create_resolve_render_pipeline(
         fragment: Some(FragmentState {
             module: shader,
             entry_point: Some("fs_main"),
-            targets: &[Some(ColorTargetState {
-                format,
-                blend: Some(blend),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[Some(ColorTargetState { format, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
             compilation_options: PipelineCompilationOptions::default(),
         }),
-        primitive: PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
+        primitive: PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
     })
 }
-

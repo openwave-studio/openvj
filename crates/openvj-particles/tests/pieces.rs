@@ -12,10 +12,9 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let limits = adapter.limits();
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: limits,
-        ..Default::default()
-    }))
+    pollster::block_on(
+        adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }),
+    )
     .ok()
 }
 
@@ -84,7 +83,7 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, w: u32,
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let line = &data[(y * row) as usize..(y * row + w * 8) as usize];
-        out.extend(line.chunks_exact(2).map(|b| half_to_f32(u16::from_le_bytes([b[0], b[1]]))));
+        out.extend(line.as_chunks::<2>().0.iter().map(|b| half_to_f32(u16::from_le_bytes(*b))));
     }
     out
 }
@@ -168,7 +167,10 @@ fn particle_pieces_draw() {
                     view: &view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
@@ -186,7 +188,7 @@ fn particle_pieces_draw() {
             continue;
         }
         let px = read(&device, &queue, &target, w, h);
-        let lit = px.chunks_exact(4).filter(|p| p[0] + p[1] + p[2] > 0.02).count();
+        let lit = px.as_chunks::<4>().0.iter().filter(|p| p[0] + p[1] + p[2] > 0.02).count();
         let bad = px.iter().filter(|v| !v.is_finite()).count();
         println!("{stem}: {} particles, {} alive, {lit} lit pixels", ps.max_particles, ps.alive_count);
         if bad > 0 {
@@ -198,7 +200,9 @@ fn particle_pieces_draw() {
         if let Some(dir) = &shots {
             std::fs::create_dir_all(dir).unwrap();
             let bytes: Vec<u8> = px
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| {
                     let tone = |v: f32| ((v / (1.0 + v)).max(0.0).powf(1.0 / 2.2) * 255.0) as u8;
                     [tone(p[0]), tone(p[1]), tone(p[2]), 255]

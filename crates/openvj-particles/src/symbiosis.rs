@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/symbiosis.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use crate::audio::features::AudioFeatures;
 
 /// Named preset indices for the force matrix.
@@ -83,8 +86,7 @@ impl SymbiosisPreset {
             Self::Membrane => {
                 for i in 0..n {
                     for j in 0..n {
-                        let dist = ((j as i32 - i as i32).abs())
-                            .min(n as i32 - (j as i32 - i as i32).abs());
+                        let dist = ((j as i32 - i as i32).abs()).min(n as i32 - (j as i32 - i as i32).abs());
                         m[i * 8 + j] = if dist == 0 {
                             0.5
                         } else if dist == 1 {

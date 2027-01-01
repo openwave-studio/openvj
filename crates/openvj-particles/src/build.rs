@@ -64,7 +64,7 @@ pub fn scaled(def: &ParticleDef, multiplier: f32, cap: u32, device: &wgpu::Devic
     if def.max_count <= 1 {
         return def;
     }
-    let mut limit = |def: &mut ParticleDef, max: u32| {
+    let limit = |def: &mut ParticleDef, max: u32| {
         if max > 0 && def.max_count > max {
             def.emit_rate *= max as f32 / def.max_count as f32;
             def.max_count = max;
@@ -107,11 +107,8 @@ pub fn build(
     let mut ps = ParticleSystem::new(device, queue, HDR, def, &source, def.interaction);
 
     if image_emitter && !def.emitter.image.is_empty() {
-        let sample = def.image_sample.clone().unwrap_or(ImageSampleDef {
-            mode: "grid".to_string(),
-            threshold: 0.1,
-            scale: 1.0,
-        });
+        let sample =
+            def.image_sample.clone().unwrap_or(ImageSampleDef { mode: "grid".to_string(), threshold: 0.1, scale: 1.0 });
         ps.sample_def = sample.clone();
         let path = assets.join("images").join(&def.emitter.image);
         let aux = crate::image_source::sample_image(&path, &sample, def.max_count)

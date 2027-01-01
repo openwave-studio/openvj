@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/types.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
@@ -205,7 +208,7 @@ pub struct ParticleUniforms {
     pub cam_focal: f32,         // focal-length multiplier = cot(fov/2), volumetric convention
     pub splat_focal_depth: f32, // DoF focal plane in view-depth units (centroid EMA + focal_bias)
     pub splat_explode: f32,     // drop envelope: max(env·exp(−dt/0.45), drop)
-    pub splat_sorted: f32, // 1.0 = sorted-composite path (sim writes raw intrinsic alpha); 0.0 = OIT
+    pub splat_sorted: f32,      // 1.0 = sorted-composite path (sim writes raw intrinsic alpha); 0.0 = OIT
     /// 0 = DC only (no SH buffer bound); 1–3 = view-dependent bands present.
     pub splat_sh_degree: f32,
     // 896 bytes above
@@ -1034,10 +1037,7 @@ impl CompositeDecay {
         if let Some(k) = self.constant {
             return k.clamp(0.0, 1.0);
         }
-        let raw = self
-            .param
-            .and_then(|i| effect_params.get(i as usize).copied())
-            .unwrap_or(0.0);
+        let raw = self.param.and_then(|i| effect_params.get(i as usize).copied()).unwrap_or(0.0);
         let k = match self.remap {
             Some([lo, hi]) => lo + (hi - lo) * raw,
             None => raw,
@@ -1144,4 +1144,3 @@ pub fn parse_hex_color(s: &str) -> u32 {
     };
     (r as u32) << 24 | (g as u32) << 16 | (b as u32) << 8 | a as u32
 }
-

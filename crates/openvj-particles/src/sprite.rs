@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/sprite.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use std::path::Path;
 
 /// A loaded sprite atlas texture for particle rendering.
@@ -15,16 +18,10 @@ pub struct SpriteAtlas {
 impl SpriteAtlas {
     /// Load a sprite atlas from a PNG/JPEG file.
     pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) -> Result<Self, String> {
-        let img = image::open(path)
-            .map_err(|e| format!("Failed to load sprite: {e}"))?
-            .to_rgba8();
+        let img = image::open(path).map_err(|e| format!("Failed to load sprite: {e}"))?.to_rgba8();
 
         let (width, height) = img.dimensions();
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sprite-atlas"),
@@ -45,11 +42,7 @@ impl SpriteAtlas {
                 aspect: wgpu::TextureAspect::All,
             },
             &img,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * width),
-                rows_per_image: Some(height),
-            },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
             size,
         );
 
@@ -61,15 +54,7 @@ impl SpriteAtlas {
             ..Default::default()
         });
 
-        Ok(Self {
-            texture,
-            view,
-            sampler,
-            cols: 1,
-            rows: 1,
-            frames: 1,
-            animated: false,
-        })
+        Ok(Self { texture, view, sampler, cols: 1, rows: 1, frames: 1, animated: false })
     }
 
     /// Load with atlas grid parameters from a SpriteDef.
@@ -93,11 +78,7 @@ impl SpriteAtlas {
 
 /// Create a 1x1 white placeholder texture for when no sprite is loaded.
 pub fn create_placeholder_sprite(device: &wgpu::Device, queue: &wgpu::Queue) -> SpriteAtlas {
-    let size = wgpu::Extent3d {
-        width: 1,
-        height: 1,
-        depth_or_array_layers: 1,
-    };
+    let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
 
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sprite-placeholder"),
@@ -118,11 +99,7 @@ pub fn create_placeholder_sprite(device: &wgpu::Device, queue: &wgpu::Queue) -> 
             aspect: wgpu::TextureAspect::All,
         },
         &[255u8, 255, 255, 255],
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4),
-            rows_per_image: Some(1),
-        },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
         size,
     );
 
@@ -134,13 +111,5 @@ pub fn create_placeholder_sprite(device: &wgpu::Device, queue: &wgpu::Queue) -> 
         ..Default::default()
     });
 
-    SpriteAtlas {
-        texture,
-        view,
-        sampler,
-        cols: 1,
-        rows: 1,
-        frames: 1,
-        animated: false,
-    }
+    SpriteAtlas { texture, view, sampler, cols: 1, rows: 1, frames: 1, animated: false }
 }

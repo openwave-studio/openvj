@@ -1,3 +1,6 @@
+// Adapted from fosfora (crates/fosfora-app/src/gpu/particle/flow_field.rs at 96497a6), © 2025-2026 Kevin Raymond,
+// MIT OR Apache-2.0. See the crate documentation for what was changed.
+
 use wgpu::{Device, Queue};
 
 use crate::half::f32_to_f16;
@@ -17,11 +20,7 @@ pub struct FlowFieldTexture {
 impl FlowFieldTexture {
     /// Bake a 64x64x64 curl noise 3D texture on CPU, upload to GPU.
     pub fn new(device: &Device, queue: &Queue) -> Self {
-        let size = wgpu::Extent3d {
-            width: FLOW_RES,
-            height: FLOW_RES,
-            depth_or_array_layers: FLOW_RES,
-        };
+        let size = wgpu::Extent3d { width: FLOW_RES, height: FLOW_RES, depth_or_array_layers: FLOW_RES };
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("flow-field-3d"),
@@ -66,20 +65,12 @@ impl FlowFieldTexture {
             size,
         );
 
-        Self {
-            texture,
-            view,
-            sampler,
-        }
+        Self { texture, view, sampler }
     }
 
     /// Create a 1x1x1 placeholder texture (zero velocity) for effects without flow fields.
     pub fn placeholder(device: &Device, queue: &Queue) -> Self {
-        let size = wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        };
+        let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("flow-field-placeholder"),
@@ -114,19 +105,11 @@ impl FlowFieldTexture {
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(8),
-                rows_per_image: Some(1),
-            },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: Some(1) },
             size,
         );
 
-        Self {
-            texture,
-            view,
-            sampler,
-        }
+        Self { texture, view, sampler }
     }
 }
 
@@ -252,9 +235,6 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 fn ihash_f(x: i32, y: i32, z: i32) -> f32 {
     let mut n = x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663) ^ z.wrapping_mul(83492791);
     n = (n >> 13) ^ n;
-    n = n
-        .wrapping_mul(n.wrapping_mul(n.wrapping_mul(60493)).wrapping_add(19990303))
-        .wrapping_add(1376312589);
+    n = n.wrapping_mul(n.wrapping_mul(n.wrapping_mul(60493)).wrapping_add(19990303)).wrapping_add(1376312589);
     (n as u32 as f32) / (u32::MAX as f32)
 }
-
