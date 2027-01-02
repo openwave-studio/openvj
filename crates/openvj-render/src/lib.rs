@@ -18,6 +18,7 @@ mod media;
 mod milkdrop;
 mod mix;
 mod pool;
+mod present;
 mod recorder;
 mod shapes;
 mod thumbnails;
@@ -35,6 +36,7 @@ use openvj_core::{Clip, ClipId, ClipSource, Composition, Effect, EffectType, Mod
 
 use crate::isf::CompiledEffect;
 use crate::mix::cover_scale;
+pub use crate::present::{Overlay, Presenter, Window as PresentWindow, fit};
 pub use crate::thumbnails::{LIBRARY_THUMB_SIZE, Thumbnail, ThumbnailSource, effect_test_source, thumbnail_clip};
 
 pub use wgpu;

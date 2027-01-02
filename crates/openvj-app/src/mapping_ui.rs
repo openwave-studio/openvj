@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use openvj_core::{GuideSource, OutputSetup, Point, PointMode, ScreenLayer};
 use openvj_media::Frame;
 use openvj_media::live::LiveSource;
+use openvj_render::Overlay;
 use slint::winit_030::WinitWindowAccessor;
-use slint::winit_030::winit::window::{Fullscreen, Window as WinitWindow};
+use slint::winit_030::winit::window::Window as WinitWindow;
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
 use super::App;
@@ -16,7 +17,8 @@ use crate::mapping::{
     polyline_commands, soft_edge_bars,
 };
 use crate::mapping_detect::{self, Method, SETTING_NAMES};
-use crate::{MainWindow, MapColor, MapCorner, MapHandle, MapLayer, MapScreen, MappingWindow, OutputWindow};
+use crate::output_window::Place;
+use crate::{MainWindow, MapColor, MapCorner, MapHandle, MapLayer, MapScreen, MappingWindow};
 
 /// How close to a corner a press grabs it, as a share of the canvas's longer side.
 const REACH: f32 = 0.015;
@@ -59,45 +61,18 @@ fn read_image(path: &str) -> Result<Picture, String> {
     Ok(Picture::new(Frame { width, height, rgba: img.into_raw() }))
 }
 
-/// The output windows of screens 2 and up (screen 1 uses the main output window).
+/// Where the output windows were last put (see [`App::sync_screen_outputs`]).
 #[derive(Default)]
 pub struct ScreenOutputs {
-    windows: Vec<OutputWindow>,
     /// Per window (screen 1 first): the display it was last put on, once placed.
     placed: Vec<Option<Option<usize>>>,
     polled: Option<Instant>,
-    /// Set when the VJ closes one of these windows: all output windows close, as when closing
-    /// the main one.
-    close: Rc<std::cell::Cell<bool>>,
 }
 
 fn list_monitors(w: &WinitWindow) -> Vec<Monitor> {
     w.available_monitors()
         .map(|m| Monitor { name: m.name().unwrap_or_default(), size: [m.size().width, m.size().height] })
         .collect()
-}
-
-/// An output window for an extra screen: F or a double-click toggles fullscreen, Esc leaves it.
-fn new_output_window(close: Rc<std::cell::Cell<bool>>) -> Result<OutputWindow, slint::PlatformError> {
-    let win = OutputWindow::new()?;
-    let weak = win.as_weak();
-    win.on_toggle_fullscreen(move || {
-        if let Some(w) = weak.upgrade() {
-            let fs = w.window().is_fullscreen();
-            w.window().set_fullscreen(!fs);
-        }
-    });
-    let weak = win.as_weak();
-    win.on_exit_fullscreen(move || {
-        if let Some(w) = weak.upgrade() {
-            w.window().set_fullscreen(false);
-        }
-    });
-    win.window().on_close_requested(move || {
-        close.set(true);
-        slint::CloseRequestResponse::KeepWindowShown
-    });
-    Ok(win)
 }
 
 impl App {
@@ -453,53 +428,34 @@ impl App {
         self.mapping_view_dirty = true;
     }
 
-    /// Slice and mask outlines and the point being edited, on the window showing screen `index`,
-    /// while the mapping window is open and editing that screen (Resolume draws them on the
-    /// output while you edit).
-    fn apply_outlines(&self, out: &OutputWindow, index: usize) {
+    /// What to draw over screen `index`'s output window: slice and mask outlines and the
+    /// point being edited, while the mapping window is open, as in Resolume.
+    pub(super) fn screen_overlay(&self, index: usize) -> Overlay {
         let ed = self.mapping.editor;
         let show = self.mapping_window_open && self.mapping.outlines && ed.screen == index;
         let screen = self.mapping.setup.as_ref().and_then(|s| s.screens.get(index));
-        let Some(screen) = screen.filter(|_| show) else {
-            if !out.get_outlines().is_empty() || out.get_show_point() {
-                out.set_outlines("".into());
-                out.set_show_point(false);
-            }
-            return;
-        };
-        let [w, h] = screen.size();
-        out.set_outline_w(w as f32);
-        out.set_outline_h(h as f32);
+        let Some(screen) = screen.filter(|_| show) else { return Overlay::default() };
         let out_ed = ed.at_stage(Stage::Output);
-        let mut paths = Vec::new();
-        for layer in &screen.layers {
-            let on = match layer {
+        let outlines = screen
+            .layers
+            .iter()
+            .filter(|layer| match layer {
                 ScreenLayer::Slice(s) => s.enabled,
                 ScreenLayer::Mask(m) => m.enabled,
-            };
-            if on {
-                paths.extend(out_ed.layer_outline(layer).iter().map(|o| path_commands(o)));
-            }
-        }
-        let paths = paths.join(" ");
-        if out.get_outlines() != paths.as_str() {
-            out.set_outlines(paths.into());
-        }
+            })
+            .flat_map(|layer| out_ed.layer_outline(layer))
+            .collect();
         let point = (ed.stage == Stage::Output)
             .then(|| ed.selected.and_then(|i| screen.layers.get(i)))
             .flatten()
             .and_then(|l| ed.points(l).get(ed.corner).copied());
-        out.set_show_point(point.is_some());
-        if let Some([x, y]) = point {
-            out.set_point_x(x);
-            out.set_point_y(y);
-        }
+        Overlay { outlines, point }
     }
 
-    /// Keeps one output window per screen: `out` shows screen 1 and `outs` the rest. Each goes
-    /// fullscreen on its screen's display when that display is connected, else stays a window.
-    /// Call once per frame, after [`App::frame`].
-    pub fn sync_screen_outputs(&mut self, ui: &MainWindow, out: &OutputWindow, outs: &mut ScreenOutputs) {
+    /// Keeps one output window per enabled screen of the output setup (one window when there
+    /// is no setup). Each goes fullscreen on its screen's display when that display is
+    /// connected, else stays a window. Call once per frame, after [`App::frame`].
+    pub fn sync_screen_outputs(&mut self, ui: &MainWindow, outs: &mut ScreenOutputs) {
         if outs.polled.is_none_or(|t| t.elapsed() >= MONITOR_POLL) {
             outs.polled = Some(Instant::now());
             let monitors = ui.window().with_winit_window(list_monitors).unwrap_or_default();
@@ -509,79 +465,38 @@ impl App {
                 self.mapping_view_dirty = true;
             }
         }
-        if outs.close.take() && self.output_open {
-            out.window().set_fullscreen(false);
-            let _ = out.hide();
+        // Closing any output window closes them all.
+        if self.desk.take_closed() && self.output_open {
             self.output_shown(false);
         }
         let screens = self.mapping.setup.as_ref().map(|s| s.screens.as_slice()).unwrap_or_default();
-        let extra = screens.len().saturating_sub(1);
-        while outs.windows.len() < extra {
-            match new_output_window(outs.close.clone()) {
-                Ok(w) => outs.windows.push(w),
-                Err(e) => {
-                    eprintln!("openVJ: could not open an output window: {e}");
-                    break;
-                }
+        let count = screens.len().max(1).max(self.desk.len());
+        outs.placed.resize(count, None);
+        for (i, placed) in outs.placed.iter_mut().enumerate() {
+            // Screen 1's window also shows the plain mix when nothing is mapped.
+            let screen = screens.get(i);
+            let show = self.output_open && if i == 0 { true } else { screen.is_some_and(|s| s.enabled) };
+            if show != self.desk.is_visible(i) {
+                self.desk.show(i, show);
             }
-        }
-        outs.placed.resize(outs.windows.len() + 1, None);
-        for (i, win) in outs.windows.iter().enumerate() {
-            let screen = screens.get(i + 1);
-            let show = self.output_open && screen.is_some_and(|s| s.enabled);
             if !show {
-                if win.window().is_visible() {
-                    win.window().set_fullscreen(false);
-                    let _ = win.hide();
-                }
-                outs.placed[i + 1] = None;
+                *placed = None;
                 continue;
             }
-            if !win.window().is_visible() {
-                let _ = win.show();
-            }
-            let name = screen.map(|s| s.name.as_str()).unwrap_or_default();
-            if win.get_screen_name() != name {
-                win.set_screen_name(name.into());
-            }
-            if let Some(t) = self.engine.screen(i + 1) {
-                win.set_frame(Image::try_from(t.texture.clone()).expect("screen texture is importable"));
-            }
-            self.apply_outlines(win, i + 1);
-            win.window().request_redraw();
-        }
-        if self.output_open {
-            if let Some(s) = screens.first() {
-                let name = s.name.as_str();
-                if out.get_screen_name() != name {
-                    out.set_screen_name(name.into());
-                }
-            }
-            self.apply_outlines(out, 0);
-        } else {
-            outs.placed[0] = None;
-        }
-        // Fullscreen on the chosen display.
-        let all = std::iter::once(out).chain(outs.windows.iter());
-        for (i, (win, screen)) in all.zip(screens).enumerate() {
-            if !win.window().is_visible() {
-                continue;
-            }
+            self.desk.set_title(i, &crate::output_window::title(screen.map_or("", |s| s.name.as_str())));
+            // Fullscreen on the chosen display.
+            let Some(screen) = screen else { continue };
             let want = find_monitor(&screen.device, &self.mapping.monitors);
-            if outs.placed[i] == Some(want) {
+            if *placed == Some(want) {
                 continue;
             }
-            let placed = win.window().with_winit_window(|w| {
-                match want.and_then(|m| w.available_monitors().nth(m)) {
-                    Some(m) => w.set_fullscreen(Some(Fullscreen::Borderless(Some(m)))),
-                    // Display gone or none chosen: leave fullscreen if we put it there.
-                    None if outs.placed[i].flatten().is_some() => w.set_fullscreen(None),
-                    None => {}
-                }
-            });
-            if placed.is_some() {
-                outs.placed[i] = Some(want);
+            match want {
+                Some(m) => self.desk.place(i, Place::Display(m)),
+                // Display gone or none chosen: leave fullscreen if we put it there.
+                None if placed.flatten().is_some() => self.desk.place(i, Place::Window),
+                None => {}
             }
+            *placed = Some(want);
         }
     }
 
@@ -664,12 +579,15 @@ impl App {
         win.set_canvas_w(cw);
         win.set_canvas_h(ch);
         if images {
-            let target = match stage {
-                Stage::Input => Some(self.engine.output()),
-                Stage::Output => self.engine.screen(ed.screen),
+            let texture = {
+                let engine = self.engine.lock();
+                match stage {
+                    Stage::Input => Some(engine.output().texture.clone()),
+                    Stage::Output => engine.screen(ed.screen).map(|t| t.texture.clone()),
+                }
             };
-            if let Some(t) = target {
-                win.set_picture(Image::try_from(t.texture.clone()).expect("texture is importable"));
+            if let Some(texture) = texture {
+                win.set_picture(Image::try_from(texture).expect("texture is importable"));
             }
         }
 

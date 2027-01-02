@@ -13,10 +13,12 @@ mod media_browser;
 mod midi;
 mod milk_pack;
 mod osc;
+mod output_window;
 mod perf;
 mod player;
 mod prefs;
 mod shadertoy_import;
+mod show;
 mod synth_controls;
 mod syphon_out;
 mod transitions;
@@ -54,6 +56,20 @@ fn init_gpu() -> Result<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queu
         ..Default::default()
     }))
     .context("could not open the GPU device")?;
+    // wgpu stops the app on any GPU error nobody caught. One of them is expected now and then:
+    // configuring a window while the other thread uses the GPU fails, and is tried again (see
+    // `show::Gate`). And in a release build no GPU error is worth ending a show for: the frame
+    // it hit is lost and the next one goes on.
+    device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let text = error.to_string();
+        if cfg!(debug_assertions) && !text.contains("Surface::configure") {
+            panic!("wgpu error: {text}");
+        }
+        if LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+            eprintln!("openVJ: GPU error, carrying on: {text}");
+        }
+    }));
     Ok((instance, adapter, device, queue))
 }
 
@@ -132,16 +148,21 @@ fn main() -> Result<()> {
     let (instance, adapter, device, queue) = init_gpu()?;
     let gpu = adapter.get_info();
     let gpu = format!("{} ({:?})", gpu.name, gpu.backend);
-    let selector = slint::BackendSelector::new();
+    // The show thread renders and presents the output; the interface shares the engine with it.
+    let comp = Composition::demo();
+    let clock = std::time::Instant::now();
+    let engine = show::SharedEngine::new(Engine::new(device.clone(), queue.clone(), comp.width, comp.height));
+    let show = show::Show::start(engine.clone(), clock);
+    let desk = output_window::Desk::default();
+    let output_windows =
+        output_window::Handler::new(desk.clone(), instance.clone(), adapter.clone(), show.windows(), show.gate());
+    let gate = show.gate();
+
+    let selector = slint::BackendSelector::new().with_winit_custom_application_handler(output_windows);
     #[cfg(target_os = "macos")]
     let selector = selector.with_winit_window_attributes_hook(titlebar::hook);
     selector
-        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::Manual {
-            instance,
-            adapter,
-            device: device.clone(),
-            queue: queue.clone(),
-        })
+        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::Manual { instance, adapter, device, queue })
         .select()
         .context("could not start the UI on this GPU")?;
 
@@ -151,9 +172,7 @@ fn main() -> Result<()> {
 
     // `openvj [composition.json | composition.avc | media folder]`
     let arg = std::env::args_os().nth(1).map(PathBuf::from);
-    let comp = Composition::demo();
-    let engine = Engine::new(device, queue, comp.width, comp.height);
-    let app = Rc::new(RefCell::new(App::new(engine, comp)));
+    let app = Rc::new(RefCell::new(App::new(engine, show, desk.clone(), clock, comp)));
 
     #[cfg(target_os = "macos")]
     let ui = titlebar::hidden(MainWindow::new)?;
@@ -170,12 +189,13 @@ fn main() -> Result<()> {
             }
         });
     }
+    // Not shown: the output windows are plain windows (output_window.rs). This one only keeps
+    // the signatures that pass it around, until they are cleaned up.
     let out = OutputWindow::new()?;
     {
         let mut a = app.borrow_mut();
         a.perf.gpu = gpu;
         a.perf.main.attach(ui.window());
-        a.perf.out.attach(out.window());
     }
     // Open in the layout used last time (Mixer the first time).
     // OPENVJ_LAYOUT=n opens layout n (0 Mixer, 1 Player, 2 Synthesis, 3 Discover), for screenshots.
@@ -881,17 +901,12 @@ fn main() -> Result<()> {
 
     // Output window.
     let show_output = {
-        let (app, w, o) = (app.clone(), w.clone(), o.clone());
+        let (app, w, o, desk) = (app.clone(), w.clone(), o.clone(), desk.clone());
         move |show: bool, fullscreen: Option<bool>| {
-            let Some(out) = o.upgrade() else { return };
-            if show {
-                let _ = out.show();
-                if let Some(fs) = fullscreen {
-                    out.window().set_fullscreen(fs);
-                }
-            } else {
-                out.window().set_fullscreen(false);
-                let _ = out.hide();
+            // `sync_screen_outputs` shows and hides the windows; fullscreen is asked for here.
+            desk.show(0, show);
+            if show && let Some(fs) = fullscreen {
+                desk.place(0, if fs { output_window::Place::Fullscreen } else { output_window::Place::Window });
             }
             with_app(&app, &w, &o, |a| a.output_shown(show));
         }
@@ -919,39 +934,21 @@ fn main() -> Result<()> {
         let show = show_output.clone();
         ui.global::<Pl>().on_fullscreen(move || show(true, Some(true)));
     }
-    {
-        let o = o.clone();
-        out.on_toggle_fullscreen(move || {
-            if let Some(out) = o.upgrade() {
-                let fs = out.window().is_fullscreen();
-                out.window().set_fullscreen(!fs);
-            }
-        });
-    }
-    {
-        let o = o.clone();
-        out.on_exit_fullscreen(move || {
-            if let Some(out) = o.upgrade() {
-                out.window().set_fullscreen(false);
-            }
-        });
-    }
-    {
-        let show = show_output.clone();
-        out.window().on_close_requested(move || {
-            show(false, None);
-            slint::CloseRequestResponse::KeepWindowShown
-        });
-    }
     // Output mapping window.
     let mw = MappingWindow::new()?;
     {
         app.borrow_mut().attach_mapping(&mw);
         let show_mapping = {
-            let (app, w, o, m) = (app.clone(), w.clone(), o.clone(), mw.as_weak());
+            let (app, w, o, m, gate) = (app.clone(), w.clone(), o.clone(), mw.as_weak(), gate.clone());
             move |show: bool| {
                 let Some(m) = m.upgrade() else { return };
-                let _ = if show { m.show() } else { m.hide() };
+                let _ = if show {
+                    // Slint configures the window's surface as it opens.
+                    gate.hold();
+                    m.show()
+                } else {
+                    m.hide()
+                };
                 with_app(&app, &w, &o, |a| a.mapping_shown(show));
             }
         };
@@ -1058,7 +1055,7 @@ fn main() -> Result<()> {
             let (Some(ui), Some(out)) = (w.upgrade(), o.upgrade()) else { return };
             if let Ok(mut a) = app.try_borrow_mut() {
                 a.frame(&ui, &out);
-                a.sync_screen_outputs(&ui, &out, &mut screen_outputs);
+                a.sync_screen_outputs(&ui, &mut screen_outputs);
             }
             frame_count += 1;
             // Debug aid, with OPENVJ_SNAPSHOT: the first-run MilkDrop offer stays out of the picture,

@@ -24,13 +24,15 @@ use openvj_media::dxv::{self, DxvDecoder, DxvFormat, DxvFrame};
 use openvj_media::hap::{self, HapDecoder, HapFormat, HapFrame};
 use openvj_media::live::{self, CameraDevice, LiveSource, LiveStatus, LiveStream, SyphonServer};
 use openvj_media::{LoadedMedia, VideoDecoder, VideoInfo};
-use openvj_render::{BcFrame, BcLayout, Engine, Shared, THUMB_SIZE};
+use openvj_render::{BcFrame, BcLayout, Shared, THUMB_SIZE};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::browser::{self, Entry};
 use crate::link::Link;
 use crate::midi::{self, MidiPorts};
+use crate::output_window::Desk;
 use crate::player::PlayerState;
+use crate::show::{SharedEngine, Show, Snapshot};
 use crate::syphon_out::{self, SyphonOutput};
 use crate::{
     AudioLevels, BlendHeadings, BrowserItem, CellData, ColumnData, DeckData, Disc, DiscParam, EffectData, GroupRowData,
@@ -221,7 +223,15 @@ fn hap_bc_frame(f: &HapFrame) -> BcFrame<'_> {
 
 pub struct App {
     pub comp: Composition,
-    engine: Engine,
+    /// The engine, shared with the show thread, which renders. Lock it only for a call.
+    engine: SharedEngine,
+    /// The show thread: it gets a snapshot of the composition every frame.
+    show: Show,
+    /// The output windows, which the show thread presents to.
+    pub desk: Desk,
+    /// The snapshot that first carried a changed output setup: once it has been rendered,
+    /// the screens' pictures exist and the interface fetches them again.
+    mapping_sent: Option<u64>,
     /// Every source and effect with the VJ's statuses, tags and crates, and its thumbnails.
     pub library: crate::library::AppLibrary,
     /// Smoothed time between frames, in seconds; thumbnails pause while it is over budget.
@@ -433,17 +443,23 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(engine: Engine, comp: Composition) -> Self {
+    pub fn new(engine: SharedEngine, show: Show, desk: Desk, clock: Instant, comp: Composition) -> Self {
         let (load_tx, load_rx) = mpsc::channel();
         let browser_dir = browser::default_dir();
-        let syphon_out = SyphonOutput::new(engine.device(), engine.queue());
+        let syphon_out = {
+            let e = engine.lock();
+            SyphonOutput::new(e.device(), e.queue())
+        };
         let mut app = Self {
             comp: Composition::default(),
             engine,
+            show,
+            desk,
+            mapping_sent: None,
             syphon_out,
             syphon_shown: Vec::new(),
             xray: Default::default(),
-            clock: Instant::now(),
+            clock,
             tap: TapTempo::default(),
             beat_clock: BeatClock::new(comp.bpm),
             link: Link::new(comp.bpm),
@@ -577,6 +593,9 @@ impl App {
             library: crate::library::AppLibrary::load(),
             frame_time: 0.0,
         };
+        if app.perf.is_recording() {
+            app.show.record(); // OPENVJ_PERF records from start-up.
+        }
         app.set_composition(comp, None);
         app.open_midi();
         if crate::prefs::flag("midi_clock") {
@@ -586,7 +605,7 @@ impl App {
         if crate::prefs::flag("opendj") {
             app.set_opendj(true);
         }
-        app.engine.set_particle_quality(Self::saved_particle_quality());
+        app.engine.lock().set_particle_quality(Self::saved_particle_quality());
         app
     }
 
@@ -600,7 +619,7 @@ impl App {
     /// with the new count.
     pub fn particle_quality_picked(&mut self, index: usize) {
         let Some(quality) = ParticleQuality::ALL.get(index).copied() else { return };
-        self.engine.set_particle_quality(quality);
+        self.engine.lock().set_particle_quality(quality);
         crate::prefs::set_text("particle_quality", &quality.label().to_lowercase());
         self.set_status(format!("Particles: {}", quality.label()));
     }
@@ -702,8 +721,8 @@ impl App {
         self.selected = None;
         self.selected_layer = 0;
         self.last_column = None;
-        self.engine.resize(self.comp.width, self.comp.height);
-        self.engine.retain_clips(&HashSet::new());
+        self.engine.lock().resize(self.comp.width, self.comp.height);
+        self.engine.lock().retain_clips(&HashSet::new());
         let media: Vec<_> = self
             .comp
             .every_clip()
@@ -759,7 +778,7 @@ impl App {
             self.selected = None;
         }
         self.selected_layer = self.selected_layer.min(self.comp.layers.len().saturating_sub(1));
-        self.engine.resize(self.comp.width, self.comp.height);
+        self.engine.lock().resize(self.comp.width, self.comp.height);
         self.midi_dirty = true;
         self.grid_dirty = true;
         self.props_dirty = true;
@@ -885,7 +904,7 @@ impl App {
         self.thumbs.retain(|id, _| alive.contains(id));
         self.media.retain(|id, _| alive.contains(id));
         self.decoders.retain(|id, _| alive.contains(id));
-        self.engine.retain_clips(&alive);
+        self.engine.lock().retain_clips(&alive);
     }
 
     // ---------------------------------------------------------------- clips & media
@@ -920,7 +939,7 @@ impl App {
             }
             match result {
                 Ok(m) => {
-                    self.engine.set_media_frame(id, m.frame.width, m.frame.height, &m.frame.rgba);
+                    self.engine.lock().set_media_frame(id, m.frame.width, m.frame.height, &m.frame.rgba);
                     // Playback modes need the video's length; the file knows it best.
                     if let Some(secs) = m.video.and_then(|v| v.duration).filter(|d| *d > 0.0) {
                         for clip in self.comp.every_clip_mut().filter(|c| c.id == id) {
@@ -1018,18 +1037,18 @@ impl App {
                 Player::Ffmpeg(dec) => {
                     let (w, h) = (dec.width, dec.height);
                     if let Some(frame) = dec.frame_at(time) {
-                        self.engine.set_media_frame(id, w, h, frame);
+                        self.engine.lock().set_media_frame(id, w, h, frame);
                         self.xray.picture(id, w, h, frame);
                     }
                 }
                 Player::Dxv(dec) => {
                     if let Some(frame) = dec.frame_at(time) {
-                        self.engine.set_media_bc(id, &bc_frame(&frame));
+                        self.engine.lock().set_media_bc(id, &bc_frame(&frame));
                     }
                 }
                 Player::Hap(dec) => {
                     if let Some(frame) = dec.frame_at(time) {
-                        self.engine.set_media_bc(id, &hap_bc_frame(&frame));
+                        self.engine.lock().set_media_bc(id, &hap_bc_frame(&frame));
                     }
                 }
             }
@@ -1134,7 +1153,7 @@ impl App {
             }
             if let Some(frame) = input.stream.take_frame() {
                 for id in ids {
-                    self.engine.set_media_frame(*id, frame.width, frame.height, &frame.rgba);
+                    self.engine.lock().set_media_frame(*id, frame.width, frame.height, &frame.rgba);
                     self.xray.picture(*id, frame.width, frame.height, &frame.rgba);
                 }
                 if guide.as_ref() == Some(source) {
@@ -1167,7 +1186,7 @@ impl App {
     /// DXV and HAP play on the GPU directly when it can sample BC textures; everything else,
     /// and any DXV or HAP file our decoders reject, goes through FFmpeg.
     fn open_player(&self, path: &Path, info: VideoInfo) -> anyhow::Result<Player> {
-        if self.engine.supports_bc() {
+        if self.engine.lock().supports_bc() {
             match DxvDecoder::open(path) {
                 Ok(dec) => return Ok(Player::Dxv(dec)),
                 Err(e) if dxv::is_dxv(path) => {
@@ -1207,7 +1226,8 @@ impl App {
             o.advance(dt as f64, dbeats);
         }
         let selected = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
-        if let Some(problem) = self.xray.update(&self.comp, selected, &mut self.engine) {
+        let problem = self.xray.update(&self.comp, selected, &mut self.engine.lock());
+        if let Some(problem) = problem {
             self.set_status(problem);
         }
         self.update_videos(now, beat);
@@ -1225,42 +1245,41 @@ impl App {
         }
         let preview = self.selected.and_then(|(l, c)| self.comp.clip(l, c)).map(|c| c.id);
         self.perf.updated();
+        let mapping = (self.output_open || self.mapping_window_open)
+            .then_some(self.mapping.setup.as_ref())
+            .flatten()
+            .map(|setup| (setup.clone(), self.mapping.test_card));
+        let overlays = match &mapping {
+            Some((setup, _)) => (0..setup.screens.len()).map(|i| self.screen_overlay(i)).collect(),
+            None => Vec::new(),
+        };
+        let mapped = mapping.is_some();
         // While Automix plays, the Player's own composition goes to the output instead.
         let (shown, preview) = match self.player.frame(&self.comp, now, beat, self.comp.bpm, &self.inputs) {
             Some(shown) => (shown, None),
             None => (&self.comp, preview),
         };
-        self.syphon_out.before_render(&mut self.engine, shown);
-        self.engine.render(shown, now, &self.inputs, preview);
-        if (self.output_open || self.mapping_window_open)
-            && let Some(setup) = &self.mapping.setup
-        {
-            self.engine.map_output(setup, self.mapping.test_card);
-            if std::mem::take(&mut self.mapping_dirty) {
-                self.images_dirty = true;
-            }
+        // The show thread renders; the interface says what, and shares what Syphon receivers want.
+        self.syphon_out.before_render(&mut self.engine.lock(), shown);
+        let sent = self.show.send(Snapshot { comp: shown.clone(), inputs: self.inputs, preview, mapping, overlays });
+        if mapped && std::mem::take(&mut self.mapping_dirty) {
+            self.mapping_sent = Some(sent);
         }
-        self.syphon_out.after_render(&self.engine);
+        if self.mapping_sent.is_some_and(|seq| self.show.rendered() >= seq) {
+            self.mapping_sent = None;
+            self.images_dirty = true;
+        }
+        // Publishes the pictures of the frame the show thread rendered last.
+        self.syphon_out.after_render(&self.engine.lock());
         self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
-        let quality = self.engine.particle_quality();
+        let quality = self.engine.lock().particle_quality();
         ui.set_particle_quality(ParticleQuality::ALL.iter().position(|q| *q == quality).unwrap_or(2) as i32);
         ui.set_syphon_receiving(self.syphon_out.is_receiving(Shared::Output));
         self.sync_syphon_outputs(ui);
         ui.set_syphon_error(self.syphon_out.error().unwrap_or_default().into());
-        // Event inputs (such as Acuarela's Reset) fire for one frame.
-        for fx in self
-            .comp
-            .effects
-            .iter_mut()
-            .chain(self.comp.layers.iter_mut().flat_map(|l| l.effects.iter_mut()))
-            .chain(self.comp.groups.iter_mut().flat_map(|g| g.effects.iter_mut()))
-        {
-            fx.clear_events();
-        }
-        for clip in self.comp.layers.iter_mut().flat_map(|l| l.clips.iter_mut().flatten()) {
-            clip.effects.iter_mut().for_each(Effect::clear_events);
-        }
+        // Event inputs (such as Acuarela's Reset) fire for one frame: the snapshot carries them.
+        crate::show::clear_events(&mut self.comp);
 
         self.update_effect_library(ui);
         self.update_milk_library(ui);
@@ -1298,15 +1317,13 @@ impl App {
         self.sync(ui, out);
         self.perf.end();
         ui.window().request_redraw();
-        if self.output_open {
-            out.window().request_redraw();
-        }
     }
 
     /// Starts recording frame times, or stops and saves the report (see perf.rs).
     pub fn toggle_perf(&mut self) {
         if !self.perf.is_recording() {
             self.perf.start();
+            self.show.record();
             self.set_status("Recording frame times. Click the fps readout again to stop and save the report.");
             return;
         }
@@ -1317,7 +1334,7 @@ impl App {
             output_open: self.output_open,
             layout: self.layout,
         };
-        match self.perf.stop(&ctx) {
+        match self.perf.stop(&ctx, &self.show.take_recording()) {
             Some(Ok(path)) => self.set_status(format!("Performance report saved to {}", path.display())),
             Some(Err(e)) => self.set_status(format!("Could not save the performance report: {e:#}")),
             None => {}
@@ -1325,22 +1342,16 @@ impl App {
     }
 
     /// Pushes whatever changed since the last call to the UI.
-    pub fn sync(&mut self, ui: &MainWindow, out: &OutputWindow) {
+    pub fn sync(&mut self, ui: &MainWindow, _out: &OutputWindow) {
         if self.mapping_window_open && (self.images_dirty || self.mapping_view_dirty) {
             self.sync_mapping_window(self.images_dirty);
         }
         if self.images_dirty {
             self.images_dirty = false;
-            let output = Image::try_from(self.engine.output().texture.clone()).expect("output texture is importable");
+            let output =
+                Image::try_from(self.engine.lock().output().texture.clone()).expect("output texture is importable");
             let preview =
-                Image::try_from(self.engine.preview().texture.clone()).expect("preview texture is importable");
-            let mapped = self
-                .mapping
-                .setup
-                .as_ref()
-                .and(self.engine.screen(0))
-                .map(|t| Image::try_from(t.texture.clone()).expect("screen texture is importable"));
-            out.set_frame(mapped.unwrap_or_else(|| output.clone()));
+                Image::try_from(self.engine.lock().preview().texture.clone()).expect("preview texture is importable");
             ui.set_output_image(output);
             ui.set_preview_image(preview);
             ui.set_comp_info(format!("{}×{}", self.comp.width, self.comp.height).into());
@@ -1443,14 +1454,14 @@ impl App {
     /// spectrum to the engine.
     fn update_audio(&mut self, beat: f64, dt: f32) -> ModInputs {
         let Some(input) = &self.audio else {
-            self.engine.set_spectrum(None);
+            self.engine.lock().set_spectrum(None);
             return ModInputs { beat, ..Default::default() };
         };
         let samples = input.drain_into(&mut self.analyzer);
-        self.engine.set_audio_samples(&samples, input.sample_rate(), self.comp.reactivity);
+        self.engine.lock().set_audio_samples(&samples, input.sample_rate(), self.comp.reactivity);
         self.analyzer.gain = self.comp.reactivity;
         let l = self.analyzer.analyze(dt);
-        self.engine.set_spectrum(Some(self.analyzer.spectrum()));
+        self.engine.lock().set_spectrum(Some(self.analyzer.spectrum()));
         let signal = |f: openvj_audio::Features| AudioSignal {
             level: f.level,
             hits: f.hits,
@@ -1747,7 +1758,7 @@ impl App {
             self.comp.all_clips().filter(|c| c.source.is_generator() || c.source.is_live()).map(|c| c.id).collect();
         for id in gen_ids {
             if !self.thumbs.contains_key(&id) {
-                let texture = self.engine.thumb(id).texture.clone();
+                let texture = self.engine.lock().thumb(id).texture.clone();
                 self.thumbs.insert(id, Image::try_from(texture).expect("thumb texture is importable"));
             }
         }
@@ -1932,7 +1943,7 @@ impl App {
                     None => format!("⚠ ISF generator \"{}\" isn't installed", generator.kind),
                 },
                 (ClipSource::Milkdrop { preset }, _) => {
-                    match (milk_library().resolve(preset), self.engine.milk_error(clip.id)) {
+                    match (milk_library().resolve(preset), self.engine.lock().milk_error(clip.id)) {
                         (None, _) => format!("⚠ MilkDrop preset \"{preset}\" isn't in the MilkDrop folder"),
                         (Some(_), Some(e)) => format!("⚠ {e}"),
                         (Some(p), None) if p.category.is_empty() => "MilkDrop preset".to_owned(),
@@ -3788,7 +3799,7 @@ impl App {
             }
         }
         let over_budget = self.frame_time > crate::library::THUMB_FRAME_BUDGET.as_secs_f32();
-        self.library.thumbs.pump(&mut self.engine, over_budget);
+        self.library.thumbs.pump(&mut self.engine.lock(), over_budget);
         self.library.save_if_due();
         for id in self.library.thumbs.take_updated() {
             if let Some(path) = self.library.thumbs.path(&id) {
@@ -3965,8 +3976,8 @@ impl App {
         if self.layout == DISCOVER_LAYOUT {
             return;
         }
-        if self.engine.auditioning() {
-            self.engine.audition(None);
+        if self.engine.lock().auditioning() {
+            self.engine.lock().audition(None);
             self.props_dirty = true; // the Preview label goes back to the selected clip
         }
     }
@@ -3985,7 +3996,7 @@ impl App {
         };
         if let Some(mut clip) = clip {
             clip.id = openvj_render::AUDITION_CLIP;
-            self.engine.audition(Some(clip));
+            self.engine.lock().audition(Some(clip));
         }
     }
 
@@ -4274,7 +4285,7 @@ impl App {
 
     pub fn lib_use_preview_thumbnail(&mut self) {
         let Some(id) = self.library.view.selected.clone() else { return };
-        self.library.thumbs.use_preview(&mut self.engine, &id);
+        self.library.thumbs.use_preview(&mut self.engine.lock(), &id);
         self.set_status("Thumbnail set from the Preview");
     }
 
@@ -4564,7 +4575,7 @@ impl App {
             g.set_selected_favorite(entry.favorite);
             g.set_selected_unwanted(status == Status::Unwanted);
             g.set_selected_kept(status == Status::Kept);
-            if self.engine.auditioning() {
+            if self.engine.lock().auditioning() {
                 ui.set_preview_label(format!("{} (not on output)", item.name).into());
             }
             let place = match self.selected {
@@ -4653,7 +4664,7 @@ impl App {
                 if self.library.view.expanded {
                     self.lib_toggle_expanded();
                     self.library_done();
-                } else if self.engine.auditioning() {
+                } else if self.engine.lock().auditioning() {
                     self.stop_audition();
                     self.library_dirty = true;
                 } else if self.escape_at.take().is_some() {
@@ -4679,6 +4690,7 @@ impl App {
         }
     }
 
+    /// The output windows were opened or closed; `sync_screen_outputs` shows or hides them.
     pub fn output_shown(&mut self, open: bool) {
         self.output_open = open;
         self.grid_dirty = true;
@@ -5561,7 +5573,7 @@ impl App {
                 let effect = item.kind == openvj_core::library::Kind::Effect;
                 let (rows, knobs) = crate::discover::panel(&clip, effect);
                 clip.id = openvj_render::AUDITION_CLIP;
-                self.engine.audition(Some(clip.clone()));
+                self.engine.lock().audition(Some(clip.clone()));
                 self.discover.clip = Some(clip);
                 self.discover.rows = rows;
                 self.discover.knobs = knobs;
@@ -5574,7 +5586,7 @@ impl App {
                         return self.discover_load();
                     }
                 }
-                self.engine.audition(None);
+                self.engine.lock().audition(None);
                 self.discover.clip = None;
                 self.discover.rows.clear();
                 self.discover.knobs = Default::default();
@@ -5588,7 +5600,7 @@ impl App {
         let d = &mut self.discover;
         let Some(clip) = d.clip.as_mut() else { return };
         crate::discover::apply(clip, &d.rows, d.knobs.values());
-        if let Some(playing) = self.engine.audition_clip_mut() {
+        if let Some(playing) = self.engine.lock().audition_clip_mut() {
             crate::discover::apply(playing, &d.rows, d.knobs.values());
         }
         self.discover_dirty = true;
@@ -6059,7 +6071,7 @@ impl App {
         match clip {
             Some(mut clip) => {
                 clip.id = openvj_render::AUDITION_CLIP;
-                self.engine.audition(Some(clip));
+                self.engine.lock().audition(Some(clip));
             }
             None => self.stop_audition(),
         }
