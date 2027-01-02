@@ -605,7 +605,7 @@ impl App {
         if crate::prefs::flag("opendj") {
             app.set_opendj(true);
         }
-        app.engine.set_particle_quality(Self::saved_particle_quality());
+        app.engine.lock().set_particle_quality(Self::saved_particle_quality());
         app
     }
 
@@ -619,7 +619,7 @@ impl App {
     /// with the new count.
     pub fn particle_quality_picked(&mut self, index: usize) {
         let Some(quality) = ParticleQuality::ALL.get(index).copied() else { return };
-        self.engine.set_particle_quality(quality);
+        self.engine.lock().set_particle_quality(quality);
         crate::prefs::set_text("particle_quality", &quality.label().to_lowercase());
         self.set_status(format!("Particles: {}", quality.label()));
     }
@@ -1273,7 +1273,7 @@ impl App {
         self.syphon_out.after_render(&self.engine.lock());
         self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
-        let quality = self.engine.particle_quality();
+        let quality = self.engine.lock().particle_quality();
         ui.set_particle_quality(ParticleQuality::ALL.iter().position(|q| *q == quality).unwrap_or(2) as i32);
         ui.set_syphon_receiving(self.syphon_out.is_receiving(Shared::Output));
         self.sync_syphon_outputs(ui);
