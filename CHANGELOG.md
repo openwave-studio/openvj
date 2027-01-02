@@ -80,6 +80,7 @@ Four layouts to perform with, a library to sort hundreds of visuals, MilkDrop an
 
 ### Library and sources
 
+- Built-in effects and generators added by a newer openVJ (X-Ray, the Retro effects) show in **My library** right away instead of waiting in Discover.
 - The **INPUTS** row (Layer Router, cameras, Syphon servers, **Refresh**) is now at the top of the Sources tab, so it can't fall off the bottom of the window on a small screen.
 - One library for generators, effects, MilkDrop presets, Shadertoy imports and presets, with kept, not reviewed and unwanted, favorites, intensity, tags and crates.
 - The Sources and Effects tabs show it as a thumbnail grid (thumbnails render in the background and are cached), with search, filters and click to preview. **Tab** opens an expanded library over the grid.

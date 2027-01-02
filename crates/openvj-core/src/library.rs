@@ -388,13 +388,16 @@ impl Library {
     }
 
     /// The status the VJ sees: anything the composition uses counts as kept, and a saved
-    /// preset is kept unless the VJ marked it unwanted.
+    /// preset or a built-in is kept unless the VJ marked it unwanted. (A built-in added by a
+    /// newer openVJ would otherwise wait in Discover, since the starter set runs only once.)
     pub fn status(&self, id: &str) -> Status {
         if self.in_use.contains(id) {
             return Status::Kept;
         }
         match self.file.items.get(id).map(|e| e.status).unwrap_or_default() {
-            Status::NotReviewed if self.get(id).is_some_and(|i| i.kind == Kind::Preset) => Status::Kept,
+            Status::NotReviewed if self.get(id).is_some_and(|i| i.kind == Kind::Preset || i.pack == BUILTIN_PACK) => {
+                Status::Kept
+            }
             s => s,
         }
     }
@@ -1190,6 +1193,16 @@ mod tests {
         assert!(lib.get("isf:blur").is_some_and(|i| i.kind == Kind::Effect));
         let star = lib.get("milk:Geiss/Starfish.milk").expect("milk item");
         assert_eq!((star.pack.as_str(), star.audio_reactive), ("Geiss", true));
+    }
+
+    #[test]
+    fn a_builtin_added_after_the_starter_set_is_kept() {
+        // An older openVJ already ran the starter set.
+        let file = LibraryFile { starter_set: true, ..Default::default() };
+        let mut lib = Library::new(vec![builtin_generator_item(GeneratorKind::Plasma)], file);
+        assert_eq!(lib.status("gen:plasma"), Status::Kept);
+        lib.set_status("gen:plasma", Status::Unwanted);
+        assert_eq!(lib.status("gen:plasma"), Status::Unwanted, "the VJ's choice still wins");
     }
 
     #[test]
