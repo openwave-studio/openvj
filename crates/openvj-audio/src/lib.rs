@@ -3,8 +3,8 @@
 //! [`Analyzer`] turns mono samples into four smoothed, auto-gained band levels (bass,
 //! low mid, high mid, treble) that parameters can follow, plus Synesthesia-style hits,
 //! presence and audio clocks per band, and a log-spaced spectrum with the waveform for
-//! shaders. [`detail`] adds narrow bands, kick, onset, spectral shape, pitch classes and the
-//! musical key, analysed at a fixed rate of their own. It is pure and runs on the UI
+//! shaders. [`detail`] adds narrow bands, kick, onset, spectral shape, build-up and drop, pitch classes
+//! and the musical key, analysed at a fixed rate of their own. It is pure and runs on the UI
 //! thread once per frame. With the `input` feature, [`AudioInput`] captures an input
 //! device with cpal and hands its samples over through a small shared buffer. [`mixer`]
 //! plays clip sound in step with clip positions, and with the `output` feature,
@@ -21,6 +21,8 @@ mod input;
 pub use input::{AudioInput, input_device_names};
 pub mod detail;
 mod kick;
+mod loudness;
+mod structure;
 pub use detail::{Detail, DetailAnalyzer, FINE_BAND_COUNT, FINE_BAND_NAMES, Key, PITCH_CLASSES, PITCH_NAMES};
 pub mod mixer;
 #[cfg(feature = "output")]

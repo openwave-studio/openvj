@@ -32,12 +32,14 @@ NOTICE crediting the author of every file are in that folder, and in
 and doesn't change them. Shaders derived from Shadertoy or other non-commercial sources are left
 out.
 
-## fosfora audio analysis and kick model
+## fosfora audio analysis, kick model and build-up and drop detector
 
-openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs` and `kick.rs`) includes code
+openVJ's finer audio analysis (`crates/openvj-audio/src/detail.rs`, `kick.rs`, `loudness.rs` and
+`structure.rs`) includes code
 ported from [fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond: the
 kick detector and its trained model (`kick_model.json`, included unchanged), the key detector,
-and the band and brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
+the loudness meter, the build-up and drop detector, the zero-crossing rate, and the band and
+brightness scales. fosfora is dual-licensed MIT or Apache-2.0; openVJ uses it
 under the MIT licence, reproduced in
 [packaging/licenses/fosfora-LICENSE-MIT.txt](packaging/licenses/fosfora-LICENSE-MIT.txt). The
 Creative Commons tracks the kick model was trained on are credited in
@@ -68,16 +70,23 @@ of them ISF ports of gl-transitions.
 
 ## fosfora effects
 
-The 25 pieces in [shaders/fosfora](shaders/fosfora) (`.pfx` files and the WGSL shaders they name),
-the shared shader libraries in `shaders/fosfora/shaders/lib` and the bloom and composite shaders in
-`shaders/fosfora/shaders/builtin` come unchanged from
+The 57 pieces in [shaders/fosfora](shaders/fosfora) (`.pfx` files and the WGSL shaders they name),
+the shared shader libraries in `shaders/fosfora/shaders/lib` and the bloom, composite and particle
+shaders in `shaders/fosfora/shaders/builtin` come unchanged from
 [fosfora](https://github.com/kevinraymond/fosfora), © 2025-2026 Kevin Raymond, under the MIT
 licence or the Apache licence 2.0, at your choice. The folder holds both licence texts and a NOTICE
 listing every piece, also in `Contents/Resources/shaders/` in the app. openVJ loads the pieces at
 runtime as data files and compiles the libraries, the finish and fosfora's shader preamble
 (`crates/openvj-render/src/fosfora_preamble.wgsl`, copied from fosfora's effect loader) into the
 app. The host that draws them (`crates/openvj-render/src/fosfora.rs`) follows fosfora's pass
-executor and post-processing.
+executor and post-processing. The four pictures in `shaders/fosfora/images`, which some particle
+pieces are made of, are fosfora's scaled from 2048 to 1024 pixels.
+
+The GPU particle system that runs the particle pieces, `crates/openvj-particles`, is fosfora's own
+(`crates/fosfora-app/src/gpu/particle`, `lattice.rs`, `helix.rs` and `volumetric.rs`), adapted:
+moved to wgpu 30, with obstacles, the XR renderer, video, camera and 3D-model sources and
+Gaussian-splat playback left out. Each file names its origin, and the crate's documentation lists
+the changes.
 
 ## Analogue looks from vhs-productions
 

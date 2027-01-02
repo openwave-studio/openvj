@@ -21,8 +21,12 @@ Each version's section is also its GitHub release notes: `scripts/release-notes.
 
 - openVJ now reads **fosfora effect files** (`.pfx` with their WGSL shaders) as they are: the format of [fosfora](https://github.com/kevinraymond/fosfora) by Kevin Raymond, an audio-reactive visual engine. A file's settings map like any parameter, and its passes, feedback, bloom and tone mapping run as its author wrote them, fed by openVJ's audio analysis and tempo clock.
 - A new bundled pack, **Fosfora**: 22 generators (Aurora, Tunnel, Storm, Chromatica, Lumen's glowing lights, the Sumi ink fluid, Protea's growing cells, Frost, Shards, Strata's sound landscape, the Beam oscilloscope, seven beat-locked overlays that keep their transparency, and more) and 3 effects that read the layer under them (Fluvid, a fluid stirred by motion in the picture; Limn, a living outline; Intarsia). Seven start in My library, the rest are in Discover.
+- Fosfora's pieces now feel the music's **build-up and drop**. openVJ follows the tension of a riser and marks the drop when the beat comes back, with fosfora's own detector: Astrolabe, Bezel, Fenestra, Reticle and Tessera tighten and speed up through a build-up and slam on the drop, and Intarsia and Limn flash on it. Beam and Frost now follow how hissy the sound is (the zero-crossing rate). It works at any input level.
+- **Build-up** and **Drop** are also sources in every map ▾ menu, under AUDIO DETAIL: map a zoom to Build-up to push in through a riser, or a flash to Drop.
 - Drop your own `.pfx` files into an effects folder, in fosfora's layout or with the shaders next to them; saving a shader reloads the piece.
-- fosfora's 33 particle pieces need GPU particles, which come next; such a file is listed with the effect errors until then.
+- **GPU particles**: openVJ now runs the `particles` section of a fosfora file, on a particle system adapted from fosfora's own code. That brings 32 more pieces into the Fosfora pack: 24 particle simulations (Murmur's flock, Flux, Cymatics, Symbiosis, Tesla, Turing, Polycephalum's slime mould, Raster, Pegboard, Etch and Morph's pictures made of particles, and more) and the eight Lattice 3D cellular automata, with Helix, drawn as lit volumes. Murmur, Flux, Cymatics, Tesla, Symbiosis and Lattice Clouds start in My library.
+- **Settings › Output › Particles** (Low, Medium, High, Ultra) sets how many particles the pieces use. High is what each piece was made for, up to two million; go lower if the frame rate drops.
+- Splat, fosfora's Gaussian-splat piece, isn't included yet.
 
 ### Transitions
 

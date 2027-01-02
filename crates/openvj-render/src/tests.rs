@@ -11,7 +11,7 @@ fn engine(w: u32, h: u32) -> Option<Engine> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
-        required_limits: wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+        required_limits: crate::device_limits(&adapter.limits()),
         ..Default::default()
     }))
     .ok()?;
@@ -2040,7 +2040,8 @@ fn lively(now: f64) -> ModInputs {
 }
 
 /// Every piece of the bundled Fosfora pack compiles on the GPU and draws. Set
-/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each.
+/// `OPENVJ_FOSFORA_SHOTS` to a folder to save a picture of each, and `OPENVJ_FOSFORA_ONLY`
+/// to a comma-separated list of names to draw only those.
 #[test]
 fn fosfora_pack_renders() {
     use openvj_core::{effect_folders::Scanner, set_library};
@@ -2054,10 +2055,19 @@ fn fosfora_pack_renders() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
     let r = Scanner::new(vec![dir], check_effect).scan().unwrap();
     assert!(r.errors.is_empty(), "{:#?}", r.errors);
-    assert_eq!((r.generators.len(), r.effects.len()), (22, 3), "the pieces that need no particles");
+    assert_eq!((r.generators.len(), r.effects.len()), (54, 3), "22 shader and 32 particle generators, 3 effects");
+    // Few particles: the test draws on a CPU. `OPENVJ_FOSFORA_PARTICLES` raises it for pictures.
+    e.assets.particle_cap =
+        std::env::var("OPENVJ_FOSFORA_PARTICLES").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
     let lib = r.into_library();
-    let pieces: Vec<_> =
-        lib.generators().iter().chain(lib.all()).filter(|t| t.def.fosfora.is_some()).cloned().collect();
+    let only = std::env::var("OPENVJ_FOSFORA_ONLY").ok();
+    let pieces: Vec<_> = lib
+        .generators()
+        .iter()
+        .chain(lib.all())
+        .filter(|t| t.def.fosfora.is_some() && only.as_ref().is_none_or(|o| o.split(',').any(|o| t.id().contains(o))))
+        .cloned()
+        .collect();
     set_library(lib);
     // Something with edges and colour for the three that read the picture under them.
     let mut under = Composition::new(w, h, 1, 1);
@@ -2074,6 +2084,9 @@ fn fosfora_pack_renders() {
     e.set_media_frame(img, 8, 8, &picture(0));
     under.trigger(0, 0, 0.0);
     let mut failed = Vec::new();
+    // A simulation takes a while to fill in: `OPENVJ_FOSFORA_FRAMES` draws more of it (30 a second).
+    let frames = std::env::var("OPENVJ_FOSFORA_FRAMES").ok().and_then(|n| n.parse().ok());
+    let frames: u32 = frames.unwrap_or(if shots.is_some() { 90 } else { 12 });
     for t in &pieces {
         let id = t.id();
         let comp = if t.is_generator() {
@@ -2087,7 +2100,7 @@ fn fosfora_pack_renders() {
             c
         };
         let scope = e.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        for frame in 0..if shots.is_some() { 90 } else { 12 } {
+        for frame in 0..frames {
             let now = 0.5 + frame as f64 / 30.0;
             // Sound to draw: a 110 Hz tone and a spectrum that leans on the bass.
             let tone: Vec<f32> = (0..1600)
@@ -2150,5 +2163,54 @@ fn fosfora_overlays_keep_their_transparency() {
     assert!(middle[0] > 240 && middle[1] < 10 && middle[2] < 10, "{middle:?}");
     let m = mean(&px);
     assert!(m[1] > 0.3, "the frame is drawn over the red: {m:?}");
+    set_library(openvj_core::EffectLibrary::builtin());
+}
+
+/// Build-up, drop and the zero-crossing rate reach the fosfora pieces that read them.
+#[test]
+fn fosfora_pieces_read_buildup_drop_and_zero_crossings() {
+    use openvj_core::{effect_folders::Scanner, set_library};
+    let _lock = LIBRARY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if engine(96, 54).is_none() {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/fosfora");
+    set_library(Scanner::new(vec![dir], check_effect).scan().unwrap().into_library());
+    // The picture after eight frames, the last ones with `tweak` applied to the audio.
+    let shot = |id: &str, tweak: &dyn Fn(&mut ModInputs)| -> Vec<u8> {
+        let mut e = engine(96, 54).unwrap();
+        let mut comp = Composition::new(96, 54, 1, 1);
+        comp.set_clip(0, 0, ClipSource::isf(id));
+        comp.trigger(0, 0, 0.0);
+        for frame in 0..8 {
+            let now = 0.5 + frame as f64 / 30.0;
+            let tone: Vec<f32> = (0..1600)
+                .map(|i| ((now * 48_000.0 + i as f64) * 110.0 / 48_000.0 * std::f64::consts::TAU).sin() as f32 * 0.6)
+                .collect();
+            e.set_audio_samples(&tone, 48_000, 1.0);
+            let mut i = lively(now);
+            if frame >= 6 {
+                tweak(&mut i);
+            }
+            e.render(&comp, now, &i, None);
+        }
+        assert!(e.effect_error(id).is_none(), "{id}: {:?}", e.effect_error(id));
+        e.read_target(e.output())
+    };
+    let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 2).count();
+    type Tweak<'a> = &'a dyn Fn(&mut ModInputs);
+    let cases: [(&str, &str, Tweak); 4] = [
+        ("pfx-tessera", "drop", &|i| i.detail.drop = 1.0),
+        ("pfx-fenestra", "drop", &|i| i.detail.drop = 1.0),
+        ("pfx-reticle", "build-up", &|i| i.detail.buildup = 1.0),
+        ("pfx-beam", "zero-crossing rate", &|i| i.detail.zcr = 0.95),
+    ];
+    for (id, what, tweak) in cases {
+        let plain = shot(id, &|_| {});
+        assert_eq!(differ(&plain, &shot(id, &|_| {})), 0, "{id} draws the same picture twice");
+        let changed = differ(&plain, &shot(id, tweak));
+        assert!(changed > 50, "{id} should change with {what}: {changed} values differ");
+    }
     set_library(openvj_core::EffectLibrary::builtin());
 }

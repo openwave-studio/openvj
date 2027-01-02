@@ -18,8 +18,9 @@
 //! * `rates`: settings the shader uses as a speed. The host keeps each one's running total
 //!   and hands it over in the slots after the packed settings.
 //! * `postprocess`: the finish (bloom, colour fringe, vignette, grain, tone mapping).
-//! * `particles`: a GPU particle system, which openVJ doesn't have yet. Such a file is
-//!   refused.
+//! * `particles`: a GPU particle system drawn over the passes. The section is kept as
+//!   written, with the simulation shader it names; openvj-particles gives it its meaning.
+//!   A pass that lists `@particles.velocity` reads the particles' velocity picture.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +44,42 @@ pub const PARAM_SLOTS: usize = 16;
 /// Name of the input that stands for the picture under an effect.
 const BACKDROP: &str = "@backdrop";
 
+/// Name of the input that stands for the particles' velocity picture.
+const PARTICLE_VELOCITY: &str = "@particles.velocity";
+
+/// How many particles a particle piece gets: a multiplier on the count its file asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticleQuality {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Ultra,
+}
+
+impl ParticleQuality {
+    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
+
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Low => 0.25,
+            Self::Medium => 0.5,
+            Self::High => 1.0,
+            Self::Ultra => 2.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+        }
+    }
+}
+
 /// What a `.pfx` file says beyond its name and settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pfx {
@@ -55,6 +92,20 @@ pub struct Pfx {
     pub alpha: bool,
     /// The shader files, for reloading when one changes.
     pub files: Vec<PathBuf>,
+    pub particles: Option<Particles>,
+}
+
+/// A file's `particles` section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Particles {
+    /// The section as the file has it.
+    pub section: serde_json::Value,
+    /// The simulation shader it names, if it names one.
+    pub sim: Option<String>,
+    /// The shader its reaction-diffusion or trail field names, if it has one.
+    pub field: Option<String>,
+    /// The folder its pictures are looked up in (under `images/`).
+    pub assets: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +129,8 @@ pub enum PassInput {
     Pass { index: usize, prev: bool },
     /// The picture under the effect.
     Backdrop,
+    /// How the particles move, as a picture (fosfora's `@particles.velocity`).
+    ParticleVelocity,
 }
 
 /// A setting used as a speed (or with `period`, as seconds per cycle): the host adds
@@ -219,6 +272,12 @@ fn shader_path(dir: &Path, rel: &str) -> PathBuf {
     candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| dir.join(rel))
 }
 
+/// Where the pictures of a `.pfx` in `dir` are looked up: the folder that holds `images/`,
+/// which is beside `effects/` in fosfora's own layout and beside the file otherwise.
+fn assets_dir(dir: &Path) -> PathBuf {
+    if dir.join("../images").is_dir() && !dir.join("images").is_dir() { dir.join("..") } else { dir.to_owned() }
+}
+
 /// The shader files a `.pfx` names, without loading them. Empty when it can't be read.
 pub fn shader_files(path: &Path) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
@@ -227,6 +286,14 @@ pub fn shader_files(path: &Path) -> Vec<PathBuf> {
     let mut names: Vec<&str> = file.passes.iter().map(|p| p.shader.as_str()).collect();
     if names.is_empty() {
         names.push(&file.shader);
+    }
+    if let Some(particles) = &file.particles {
+        let named = [
+            &particles["compute_shader"],
+            &particles["reaction_diffusion"]["compute_shader"],
+            &particles["trail_field"]["compute_shader"],
+        ];
+        names.extend(named.into_iter().filter_map(|n| n.as_str()));
     }
     names.into_iter().filter(|n| !n.is_empty()).map(|n| shader_path(dir, n)).collect()
 }
@@ -245,6 +312,9 @@ pub fn load(path: &Path) -> Result<EffectDef, String> {
     })?;
     if let Some(pfx) = &mut def.fosfora {
         pfx.files = files;
+        if let Some(particles) = &mut pfx.particles {
+            particles.assets = assets_dir(dir);
+        }
     }
     Ok(def)
 }
@@ -257,10 +327,6 @@ pub fn parse(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Result<EffectDef, String> {
     let file: FileRepr = serde_json::from_str(json).map_err(|e| format!("fosfora file: {e}"))?;
-    if file.particles.is_some() {
-        return Err("needs GPU particles, which openVJ doesn't have yet".into());
-    }
-
     // The passes, and whether one of them reads the picture underneath.
     let mut reprs = file.passes;
     if reprs.is_empty() {
@@ -285,8 +351,8 @@ pub fn parse(
             if name == BACKDROP {
                 backdrop = true;
                 inputs.push(PassInput::Backdrop);
-            } else if name.starts_with("@particles") {
-                return Err("needs GPU particles, which openVJ doesn't have yet".into());
+            } else if name == PARTICLE_VELOCITY && file.particles.is_some() {
+                inputs.push(PassInput::ParticleVelocity);
             } else if name.starts_with('@') {
                 return Err(format!("pass \"{}\": the input \"{name}\" isn't supported", p.name));
             } else {
@@ -370,6 +436,22 @@ pub fn parse(
         next += width;
     }
 
+    let particles = match file.particles {
+        Some(section) => {
+            let sim = match section["compute_shader"].as_str() {
+                Some(name) if !name.is_empty() => Some(read(name)?),
+                _ => None,
+            };
+            let named = |key: &str| section[key]["compute_shader"].as_str().filter(|n| !n.is_empty());
+            let field = match named("reaction_diffusion").or(named("trail_field")) {
+                Some(name) => Some(read(name)?),
+                None => None,
+            };
+            Some(Particles { section, sim, field, assets: PathBuf::new() })
+        }
+        None => None,
+    };
+
     let categories = match file.category.as_str() {
         "" | "effect" => Vec::new(),
         "3d" => vec!["3D".to_owned()],
@@ -397,6 +479,7 @@ pub fn parse(
             finish: file.postprocess.unwrap_or_default(),
             alpha: file.alpha,
             files: Vec::new(),
+            particles,
         }),
     })
 }
@@ -515,9 +598,9 @@ mod tests {
 
     #[test]
     fn refuses_what_it_cannot_draw() {
-        let particles = r#"{"name": "Flux", "shader": "", "inputs": [], "particles": {"max_count": 10},
-            "passes": [{ "name": "bg", "shader": "bg.wgsl" }]}"#;
-        assert!(parse_with(particles).unwrap_err().contains("GPU particles"));
+        let velocity = r#"{"name": "Flux", "shader": "", "inputs": [],
+            "passes": [{ "name": "bg", "shader": "bg.wgsl", "inputs": ["@particles.velocity"] }]}"#;
+        assert!(parse_with(velocity).unwrap_err().contains("isn't supported"));
         let forward = r#"{"name": "X", "shader": "", "inputs": [], "passes": [
             { "name": "a", "shader": "a.wgsl", "inputs": ["b"] }, { "name": "b", "shader": "b.wgsl" }]}"#;
         assert!(parse_with(forward).unwrap_err().contains("earlier pass"));

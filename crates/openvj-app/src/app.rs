@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use openvj_audio::{Analyzer, AudioInput};
+use openvj_core::fosfora::ParticleQuality;
 use openvj_core::milkdrop::milk_library;
 use openvj_core::{
     AudioDetail, AudioSignal, Autopilot, BAND_COUNT, BeatClock, BlendMode, Clip, ClipId, ClipRef, ClipSource,
@@ -604,7 +605,23 @@ impl App {
         if crate::prefs::flag("opendj") {
             app.set_opendj(true);
         }
+        app.engine.set_particle_quality(Self::saved_particle_quality());
         app
+    }
+
+    /// The Particles quality saved in the preferences: High until one is picked.
+    fn saved_particle_quality() -> ParticleQuality {
+        let saved = crate::prefs::text("particle_quality");
+        ParticleQuality::ALL.into_iter().find(|q| q.label().eq_ignore_ascii_case(&saved)).unwrap_or_default()
+    }
+
+    /// The Particles buttons in Settings › Output. Playing particle pieces start again
+    /// with the new count.
+    pub fn particle_quality_picked(&mut self, index: usize) {
+        let Some(quality) = ParticleQuality::ALL.get(index).copied() else { return };
+        self.engine.set_particle_quality(quality);
+        crate::prefs::set_text("particle_quality", &quality.label().to_lowercase());
+        self.set_status(format!("Particles: {}", quality.label()));
     }
 
     /// Binds the long-lived models to the window. Call once.
@@ -1256,6 +1273,8 @@ impl App {
         self.syphon_out.after_render(&self.engine.lock());
         self.perf.rendered();
         ui.set_syphon_on(self.syphon_out.is_enabled());
+        let quality = self.engine.particle_quality();
+        ui.set_particle_quality(ParticleQuality::ALL.iter().position(|q| *q == quality).unwrap_or(2) as i32);
         ui.set_syphon_receiving(self.syphon_out.is_receiving(Shared::Output));
         self.sync_syphon_outputs(ui);
         ui.set_syphon_error(self.syphon_out.error().unwrap_or_default().into());
@@ -1459,6 +1478,10 @@ impl App {
             noisiness: d.noisiness,
             rolloff: d.rolloff,
             bandwidth: d.bandwidth,
+            zcr: d.zcr,
+            buildup: d.buildup,
+            drop: d.drop,
+            impact: d.impact,
             chroma: d.chroma,
             note: d.note,
             key: d.key.map(|k| MusicalKey { tonic: k.tonic, minor: k.minor }),

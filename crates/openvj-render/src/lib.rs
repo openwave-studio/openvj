@@ -51,6 +51,26 @@ pub fn check_effect(def: &openvj_core::isf::EffectDef) -> Result<(), String> {
     isf::parse_vertex(def).map(|_| ())
 }
 
+/// The limits to open the GPU device with, given what the adapter allows. Particle pieces
+/// need compute shaders with many storage buffers and a fifth bind group, which desktop
+/// GPUs have; on an adapter without them openVJ still runs and only those pieces are
+/// refused.
+pub fn device_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    let particles = wgpu::Limits {
+        max_storage_buffers_per_shader_stage: 16,
+        max_bind_groups: 5,
+        max_storage_buffer_binding_size: adapter.max_storage_buffer_binding_size,
+        max_buffer_size: adapter.max_buffer_size,
+        ..wgpu::Limits::default()
+    }
+    .using_resolution(adapter.clone());
+    if particles.check_limits(adapter) {
+        particles
+    } else {
+        wgpu::Limits::downlevel_defaults().using_resolution(adapter.clone())
+    }
+}
+
 /// Size of live clip thumbnails in the grid.
 pub const THUMB_SIZE: (u32, u32) = (192, 108);
 /// Seconds between live thumbnail refreshes (15 fps). They're small grid previews, so
@@ -260,6 +280,11 @@ pub(crate) struct Assets {
     pub xray: Option<Result<xray::Xray, String>>,
     /// What fosfora visuals share: compiled files, the finish and the audio pictures.
     pub fosfora: Option<Box<fosfora::Shared>>,
+    /// How many particles fosfora's particle pieces get.
+    pub particle_quality: openvj_core::fosfora::ParticleQuality,
+    /// Most particles a piece may have, whatever the quality; 0 for no limit. Tests set it:
+    /// they draw on a CPU.
+    pub particle_cap: u32,
 }
 
 /// See [`Draw::Custom`].
@@ -712,6 +737,16 @@ impl Engine {
     /// The audio MilkDrop presets hear in the next frame: the mono samples (−1..1) captured
     /// since the last frame, at `sample_rate`, scaled by `gain` (the composition's
     /// Reactivity). Without a call, presets hear silence.
+    /// Sets how many particles fosfora's particle pieces get. Playing pieces start again
+    /// with the new count.
+    pub fn set_particle_quality(&mut self, quality: openvj_core::fosfora::ParticleQuality) {
+        self.assets.particle_quality = quality;
+    }
+
+    pub fn particle_quality(&self) -> openvj_core::fosfora::ParticleQuality {
+        self.assets.particle_quality
+    }
+
     pub fn set_audio_samples(&mut self, samples: &[f32], sample_rate: u32, gain: f32) {
         self.pcm.clear();
         self.pcm.extend_from_slice(samples);
