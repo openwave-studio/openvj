@@ -1432,19 +1432,8 @@ component Browser inherits Rectangle {
 
         if root.tab == 0: VerticalLayout {
             spacing: 6px;
-            if Lib.expanded: Text {
-                vertical-stretch: 1;
-                text: "The library is open above. Tab or Esc closes it.";
-                color: Theme.text-faint;
-                font-size: Theme.font-body;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            if !Lib.expanded: LibraryPanel {
-                vertical-stretch: 1;
-                clip-selected: root.clip-selected;
-            }
-            // Live inputs aren't library items: they come and go with the hardware.
+            // Live inputs aren't library items: they come and go with the hardware. They sit above the
+            // list so a short window can't push them off the bottom.
             HorizontalLayout {
                 height: 24px;
                 spacing: 4px;
@@ -1493,6 +1482,18 @@ component Browser inherits Rectangle {
                     text: "MilkDrop…";
                     clicked => { MilkPack.open = true; }
                 }
+            }
+            if Lib.expanded: Text {
+                vertical-stretch: 1;
+                text: "The library is open above. Tab or Esc closes it.";
+                color: Theme.text-faint;
+                font-size: Theme.font-body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !Lib.expanded: LibraryPanel {
+                vertical-stretch: 1;
+                clip-selected: root.clip-selected;
             }
         }
 
