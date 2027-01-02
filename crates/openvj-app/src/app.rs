@@ -4479,6 +4479,9 @@ impl App {
         for (id, item) in &rows {
             let entry = self.library.lib.entry(id);
             let path = self.library.thumbs.path(id);
+            if path.is_none() {
+                self.library.thumbs.request(id);
+            }
             let thumb = path.as_deref().and_then(|p| self.library.view.image(p));
             tiles.push(LibTile {
                 name: item.name.as_str().into(),
@@ -4513,11 +4516,7 @@ impl App {
                 if optional && n == 0 && v != current {
                     return None;
                 }
-                let chip = LibChip {
-                    label: chip_label(&v).into(),
-                    count: if v == View::Discover { format!("{} new", thousands(n)) } else { thousands(n) }.into(),
-                    active: v == current,
-                };
+                let chip = LibChip { label: chip_label(&v).into(), count: thousands(n).into(), active: v == current };
                 views.push(v);
                 Some(chip)
             })
@@ -4534,13 +4533,17 @@ impl App {
         g.set_count(count.into());
         let what = if self.library.view.effects { "effects" } else { "sources" };
         let hint = if !filter.search.is_empty() {
-            format!("Nothing matches \u{201c}{}\u{201d} here. Try Discover or another chip.", filter.search)
+            format!(
+                "Nothing matches \u{201c}{}\u{201d} here. Sources you haven't reviewed are in the Discover layout.",
+                filter.search
+            )
         } else {
             match &filter.view {
                 View::MyLibrary => {
-                    format!("No {what} kept yet. Open Discover to go through new ones, then press K to keep one.")
+                    format!(
+                        "No {what} kept yet. Open the Discover layout to go through new ones, then press K to keep one."
+                    )
                 }
-                View::Discover => format!("No new {what} waiting. Drop files into the folders below to add more."),
                 View::Unwanted => "Nothing marked unwanted.".into(),
                 View::Favorites => "No favorites yet: select an item and press F.".into(),
                 View::Recent => "Nothing used yet.".into(),
@@ -5879,6 +5882,9 @@ impl App {
         for id in &next {
             let Some(item) = lib.get(id) else { continue };
             let path = self.library.thumbs.path(id);
+            if path.is_none() {
+                self.library.thumbs.request(id);
+            }
             let thumb = path.as_deref().and_then(|p| self.library.view.image(p));
             if thumb.is_none()
                 && let Some(p) = path
