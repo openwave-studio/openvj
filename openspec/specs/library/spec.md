@@ -27,11 +27,15 @@ The VJ SHALL be able to star an item as a favorite, give it an intensity from 0 
 - **THEN** its intensity becomes 4 and its tile shows four of five intensity bars
 
 ### Requirement: Sources grid
-The browser's Sources tab SHALL show the library as a grid of thumbnails by default, with a list view as an option and a tile size control. It SHALL show My library by default, with chips for Favorites, Recent, each crate, Discover and Unwanted, filters for kind, intensity and audio-reactive, and a search box matching name, description, credit, categories and tags that takes typing without clicking it first. The Effects tab SHALL use the same grid limited to effects.
+The browser's Sources tab SHALL show the library as a grid of thumbnails by default, with a list view as an option and a tile size control. It SHALL show My library by default, with chips for Favorites, Recent, each crate and Unwanted, filters for kind, intensity and audio-reactive, and a search box matching name, description, credit, categories and tags that takes typing without clicking it first. The Effects tab SHALL use the same grid limited to effects. Not reviewed items SHALL appear only in the Discover layout.
 
 #### Scenario: Find a tunnel
 - **WHEN** the VJ types "tunnel" with the Sources tab open
 - **THEN** the grid shows only My library items matching "tunnel", and the count shows how many matched
+
+#### Scenario: Thousands of new presets
+- **WHEN** a pack of 10,000 MilkDrop presets is installed and none is reviewed
+- **THEN** the Sources tab shows no chip or count for them, and the Discover layout offers them one at a time
 
 ### Requirement: Click previews, never outputs
 Clicking an item in the library SHALL play it on the Preview monitor only. Dragging it onto a clip slot SHALL put it into that slot; double-clicking it or pressing Enter SHALL put it into the selected slot. Clicking an item SHALL NOT arm it for the next slot click. The output SHALL change only when a slot is launched, or when the slot an item is dropped on is already playing.
@@ -52,11 +56,15 @@ Pressing Tab or the browser's expand button SHALL show the library over the clip
 - **THEN** the item is in that slot and the Mixer screen is back
 
 ### Requirement: Thumbnails
-Each item SHALL get a thumbnail rendered in the background and cached, without dropping output frames. The VJ SHALL be able to set the thumbnail to the Preview's current frame.
+Each Kept or Unwanted item SHALL get a thumbnail rendered in the background and cached, without dropping output frames. A Not reviewed item's thumbnail SHALL be rendered only once a screen shows the item. The VJ SHALL be able to set the thumbnail to the Preview's current frame.
 
 #### Scenario: First launch with a large pack
 - **WHEN** openVJ starts with thousands of items that have no thumbnail yet
 - **THEN** tiles show a placeholder, fill in over time, and the output frame rate is unaffected
+
+#### Scenario: Not reviewed pack
+- **WHEN** 10,000 Not reviewed presets have no thumbnail
+- **THEN** openVJ renders none of them until the Discover layout lists one as up next
 
 ### Requirement: Audio-reactive tag
 openVJ SHALL tag an item Audio-reactive when its shader reads audio, spectrum, beat or tempo inputs, and SHALL treat all MilkDrop presets as audio-reactive.

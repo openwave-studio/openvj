@@ -264,6 +264,9 @@ pub struct ThumbCache {
     todo: VecDeque<String>,
     in_flight: HashMap<String, String>,
     sources: HashMap<String, Item>,
+    /// Not reviewed items: thousands can wait in Discover, so theirs render only once
+    /// something shows them (see [`ThumbCache::request`]).
+    deferred: HashSet<String>,
     /// Clips that aren't library items (the Player's presets), by their [`clip_thumb_id`].
     clips: HashMap<String, openvj_core::Clip>,
     keys_rx: Option<mpsc::Receiver<Vec<(String, String)>>>,
@@ -290,6 +293,7 @@ impl ThumbCache {
             todo: VecDeque::new(),
             in_flight: HashMap::new(),
             sources: HashMap::new(),
+            deferred: HashSet::new(),
             clips: HashMap::new(),
             keys_rx: None,
             saved_tx,
@@ -319,6 +323,18 @@ impl ThumbCache {
         self.todo.len() + self.in_flight.len()
     }
 
+    /// Queues the thumbnail of a not reviewed item that is about to be shown, ahead of
+    /// the rest. Does nothing for an item already queued, rendered or unknown.
+    pub fn request(&mut self, id: &str) {
+        if !self.deferred.remove(id) {
+            return;
+        }
+        // Before the keys arrive, leaving `deferred` is enough: `pump` queues it then.
+        if self.keys.get(id).is_some_and(|key| !self.on_disk.contains(key)) {
+            self.todo.push_front(id.to_owned());
+        }
+    }
+
     /// Queues thumbnails for clips that aren't library items (the Player's presets), ahead
     /// of the library's. Returns each clip's id for [`ThumbCache::path`].
     pub fn want_clips<'a>(&mut self, clips: impl IntoIterator<Item = &'a openvj_core::Clip>) -> Vec<String> {
@@ -339,8 +355,9 @@ impl ThumbCache {
         ids
     }
 
-    /// Hashes every item's file on a worker thread; items without a cached thumbnail then
-    /// queue up, My library first.
+    /// Hashes every item's file on a worker thread; kept and unwanted items without a
+    /// cached thumbnail then queue up, My library first. Not reviewed ones wait for
+    /// [`ThumbCache::request`].
     fn want(&mut self, items: &[Item], status: impl Fn(&str) -> Status) {
         if self.dir.is_none() {
             return;
@@ -351,6 +368,7 @@ impl ThumbCache {
             Status::NotReviewed => 1,
             Status::Unwanted => 2,
         });
+        self.deferred = list.iter().filter(|i| status(&i.id) == Status::NotReviewed).map(|i| i.id.clone()).collect();
         self.sources = list.iter().map(|i| (i.id.clone(), i.clone())).collect();
         let jobs: Vec<(String, Kind, Option<PathBuf>)> = list.into_iter().map(|i| (i.id, i.kind, i.path)).collect();
         let (tx, rx) = mpsc::channel();
@@ -378,7 +396,7 @@ impl ThumbCache {
             for (id, key) in keys {
                 if self.on_disk.contains(&key) {
                     self.updated.push(id.clone());
-                } else {
+                } else if !self.deferred.contains(&id) {
                     self.todo.push_back(id.clone());
                 }
                 self.keys.insert(id, key);
@@ -636,7 +654,8 @@ pub fn side_rows(lib: &Library, view: &LibraryView) -> Vec<SideRow> {
     let count = |f: &Filter| lib.query(f).len();
     let mut rows = vec![heading("LIBRARY")];
     let kinds = Filter { kinds: filter.kinds.clone(), ..Default::default() };
-    let views = [View::MyLibrary, View::Favorites, View::Recent, View::Discover, View::Unwanted, View::All];
+    // Not reviewed items stay in the Discover layout: thousands of them don't belong in a grid.
+    let views = [View::MyLibrary, View::Favorites, View::Recent, View::Unwanted];
     for v in views {
         let n = count(&Filter { view: v.clone(), ..kinds.clone() });
         rows.push(SideRow {
@@ -734,12 +753,13 @@ pub fn usage_text(uses: u32, last_used: Option<u64>, now: u64) -> String {
     format!("Used {times}, last {when}")
 }
 
-/// The view chips: My library, Favorites, Recent, each crate, Discover, Unwanted.
+/// The view chips: My library, Favorites, Recent, each crate, Unwanted. Not reviewed items
+/// have no chip: they are sorted in the Discover layout.
 pub fn chip_views(lib: &Library) -> Vec<openvj_core::library::View> {
     use openvj_core::library::View;
     let mut v = vec![View::MyLibrary, View::Favorites, View::Recent];
     v.extend(lib.crates().iter().cloned().map(View::Crate));
-    v.extend([View::Discover, View::Unwanted]);
+    v.push(View::Unwanted);
     v
 }
 
@@ -834,12 +854,24 @@ mod tests {
     }
 
     #[test]
-    fn chips_list_crates_between_recent_and_discover() {
+    fn not_reviewed_thumbnails_wait_until_requested() {
+        let mut cache = ThumbCache::new(None);
+        cache.deferred.insert("milk:a".into());
+        cache.keys.insert("milk:a".into(), "key-a".into());
+        assert_eq!(cache.pending(), 0);
+        cache.request("milk:a");
+        cache.request("milk:a");
+        cache.request("milk:unknown");
+        assert_eq!(cache.todo, ["milk:a"]);
+    }
+
+    #[test]
+    fn chips_list_crates_and_leave_discover_out() {
         use openvj_core::library::View;
         let mut lib = Library::default();
         lib.add_crate("Peak hour");
         let labels: Vec<String> = chip_views(&lib).iter().map(chip_label).collect();
-        assert_eq!(labels, ["My library", "★ Favorites", "Recent", "Peak hour", "Discover", "Unwanted"]);
+        assert_eq!(labels, ["My library", "★ Favorites", "Recent", "Peak hour", "Unwanted"]);
         assert_eq!(chip_views(&lib)[3], View::Crate("Peak hour".into()));
     }
 
@@ -866,14 +898,17 @@ mod tests {
             ],
             LibraryFile::default(),
         );
-        lib.set_status("gen:a", openvj_core::library::Status::Kept);
+        for id in ["gen:a", "isf:b", "isf:c"] {
+            lib.set_status(id, openvj_core::library::Status::Kept);
+        }
         lib.add_to_crate("gen:a", "Techno");
-        let mut view = LibraryView::default();
-        view.filter.view = View::All;
+        let view = LibraryView::default();
         let rows = side_rows(&lib, &view);
         let row = |label: &str| rows.iter().find(|r| r.label == label).expect(label).clone();
-        assert_eq!(row("My library").count, "1");
-        assert!(row("Everything").active);
+        assert_eq!(row("My library").count, "2");
+        assert!(row("My library").active);
+        // Not reviewed items are sorted in the Discover layout, not listed here.
+        assert!(rows.iter().all(|r| r.label != "Discover" && r.label != "Everything"));
         assert_eq!(row("All sources").count, "2");
         assert_eq!(row("Effects").count, "1");
         assert_eq!(row("Techno").action, SideAction::View(View::Crate("Techno".into())));
