@@ -27,7 +27,7 @@ The VJ SHALL be able to star an item as a favorite, give it an intensity from 0 
 - **THEN** its intensity becomes 4 and its tile shows four of five intensity bars
 
 ### Requirement: Sources grid
-The browser's Sources tab SHALL show the library as a grid of thumbnails by default, with a list view as an option and a tile size control. It SHALL show My library by default, with chips for Favorites, Recent, each crate and Unwanted, filters for kind, intensity and audio-reactive, and a search box matching name, description, credit, categories and tags that takes typing without clicking it first. The Effects tab SHALL use the same grid limited to effects. Not reviewed items SHALL appear only in the Discover layout.
+The browser's Sources tab SHALL show the library as a grid of thumbnails by default, with a list view as an option and a tile size control. It SHALL show My library by default, with chips for Favorites, Recent, each crate and Unwanted, filters for kind, intensity and audio-reactive, and a search box matching name, description, credit, categories and tags that takes typing without clicking it first. The Effects tab SHALL use the same grid limited to effects. It SHALL NOT list Not reviewed items.
 
 #### Scenario: Find a tunnel
 - **WHEN** the VJ types "tunnel" with the Sources tab open
